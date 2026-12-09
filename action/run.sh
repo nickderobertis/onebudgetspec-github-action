@@ -61,7 +61,7 @@ report() {
     --repo "$REPOSITORY" --head-sha "$HEAD_SHA" --base-ref "$base_ref" --base-sha "$BASE_SHA" \
     --run-id "$RUN_ID" --run-url "$SERVER_URL/$REPOSITORY/actions/runs/$RUN_ID" --attempt "$RUN_ATTEMPT" \
     --mode "$mode" --read-only-reason "$read_only_reason" --change-url "$change_url" \
-    --out "$out" --phased \
+    --out "$out" --phased --job-log "$state" \
     --started-at "$(cat "$state/started-at")" \
     --install-seconds "$(cat "$state/install-seconds")" \
     >> "$GITHUB_OUTPUT" || code=$?
@@ -78,11 +78,27 @@ finish() {
   # A report that never produced a continuation has nothing to finish, and its exit stands.
   [ -f "$out/.state/continuation.json" ] || return 0
   local code=0
-  "$driver" finish --out "$out" --main-upload "$MAIN_UPLOAD" >> "$GITHUB_OUTPUT" || code=$?
+  "$driver" finish --out "$out" --main-upload "$MAIN_UPLOAD" --job-log "$state" >> "$GITHUB_OUTPUT" || code=$?
   printf '%s\n' "$code" > "$exit_file"
 }
 
+# The verdict leads this step's log: the core's text report, then an error annotation per
+# enforced budget failing the check. Without one, why none exists.
+verdict() {
+  if [ -f "$state/verdict.txt" ]; then
+    cat "$state/verdict.txt"
+    [ ! -f "$state/annotations.txt" ] || cat "$state/annotations.txt"
+  elif [ -f "$state/install-failed" ]; then
+    printf 'No budget verdict: the report tools were not installed: %s\n' "$(cat "$state/install-failed")"
+  elif [ -f "$state/no-verdict.txt" ]; then
+    printf 'No budget verdict: the report stopped: %s\n' "$(cat "$state/no-verdict.txt")"
+  else
+    echo "No budget verdict: the report stopped before reaching one; see the \"Check and compare\" step's log."
+  fi
+}
+
 conclude() {
+  verdict
   [ ! -f "$out/report.md" ] || summarize "$out/report.md"
   if [ "${FINAL_UPLOAD:-skipped}" = failure ]; then
     echo "::warning::the final result upload failed: artifact $ARTIFACT_NAME-main holds the results without this job's own-command verdicts, and this commit is lost from the base history."

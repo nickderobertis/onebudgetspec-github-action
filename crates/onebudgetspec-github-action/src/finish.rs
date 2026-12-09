@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::catalog;
 use crate::cli::FinishArgs;
+use crate::job_log::JobLog;
 use crate::proxy;
 use crate::report;
 use crate::state::{self, Destination, Failure, Phases, RollingDecision, file};
@@ -36,7 +37,15 @@ pub fn timestamp() -> String {
 /// A failure to save is a diagnostic: the exit stays what the saved results already say,
 /// so a full disk neither fails a passing job nor hides a known budget failure.
 pub fn run(args: &FinishArgs) -> Result<ExitCode, Failure> {
-    complete(&args.out, &args.main_upload).or_else(|failure| {
+    let log = args
+        .job_log
+        .as_deref()
+        .map(|directory| JobLog::open(directory, &args.out))
+        .transpose()?;
+    complete(&args.out, &args.main_upload, log.as_ref()).or_else(|failure| {
+        if let Some(log) = &log {
+            log.save_no_verdict(&failure);
+        }
         let saved = state::read_json(&args.out.join(file::BUDGET_RUN))
             .and_then(|run| saved_exit(run).ok_or(failure));
         match saved {
@@ -64,8 +73,8 @@ fn saved_document<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Fail
 }
 
 /// Stop the timer, save the telemetry, run the own commands, post the one comment and save the
-/// completed verdicts.
-pub fn complete(out: &Path, main_upload: &str) -> Result<ExitCode, Failure> {
+/// completed verdicts, and the verdict for the job log when there is one.
+pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<ExitCode, Failure> {
     let stopped_at = report::now();
     let state_directory = state::state_directory(out);
     let mut continuation = state::read_json(&state_directory.join(file::CONTINUATION))?;
@@ -112,6 +121,7 @@ pub fn complete(out: &Path, main_upload: &str) -> Result<ExitCode, Failure> {
             &own,
             &mut current,
             report::deny_of(&continuation),
+            log,
         );
         carry_into_rolling(out, &current)?;
         state::write_json(&out.join(file::BUDGET_RUN), &current)?;
@@ -154,6 +164,9 @@ pub fn complete(out: &Path, main_upload: &str) -> Result<ExitCode, Failure> {
         )?;
     }
     report::save_report(out, &mut compared, &diagnostics)?;
+    if let Some(log) = log {
+        log.save_verdict(&compared)?;
+    }
     let exit_status = job_exit(&continuation, own_check_exit, &compared);
     if phased {
         writeln!(std::io::stdout().lock(), "final-upload={changed}")
@@ -199,6 +212,7 @@ fn judge_own(
     own: &OwnInputs,
     current: &mut BudgetRun,
     deny_credentials: bool,
+    log: Option<&JobLog>,
 ) -> Option<i32> {
     let ids: BTreeSet<&str> = own.iter().map(|(id, _)| id.as_str()).collect();
     let checked = report::check_partitioned(
@@ -208,6 +222,7 @@ fn judge_own(
         &ids,
         &current.enforcement_exclude_labels,
         deny_credentials,
+        log.map(|log| (log, "budgets reading this job's own telemetry")),
     );
     current
         .unavailable

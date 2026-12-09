@@ -54,13 +54,15 @@ MAX_COMMAND_PROCESSES = 64
 MAX_COMMAND_SECONDS = 300
 
 
-def bounded_run(arguments, **options):
-    """`subprocess.run`, in its own process group, ended whole if it passes either limit."""
+def bounded_run(arguments, merged=False, **options):
+    """`subprocess.run`, in its own process group, ended whole if it passes either limit. `merged`
+    writes stderr into stdout in the order it arrives, as a runner's step log shows it."""
     options.pop('capture_output', None)
     options.pop('check', None)
     text = options.pop('text', False)
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        process = subprocess.Popen(arguments, stdout=stdout, stderr=stderr, start_new_session=True, **options)
+        process = subprocess.Popen(arguments, stdout=stdout, stderr=subprocess.STDOUT if merged else stderr,
+                                   start_new_session=True, **options)
         deadline = time.monotonic() + MAX_COMMAND_SECONDS
         while process.poll() is None:
             members = subprocess.run(['ps', '-A', '-o', 'pgid='], capture_output=True, text=True, check=False)
@@ -613,6 +615,9 @@ class Job:
         self.before_run = before_run
         self.outcomes = {}
         self.stdout = ''
+        # Each step's log by its name, and every file under the directory an upload step was given.
+        self.logs = {}
+        self.uploaded = {}
         self.exit_code = None
         self.summary = ''
 
@@ -670,6 +675,9 @@ class Job:
         arguments = {name: str(spec.get('default', '')) for name, spec in declared.items()}
         arguments.update({key: expression.substitute(value) for key, value in step['with'].items()})
         output_file.touch()
+        if step['uses'].startswith('actions/upload-artifact@'):
+            given = Path(arguments['path'])
+            self.uploaded[step['id']] = sorted(str(path.relative_to(given)) for path in given.rglob('*') if path.is_file())
         environment = {
             'PATH': os.environ['PATH'],
             'HOME': str(self.temp),
@@ -686,6 +694,7 @@ class Job:
         result = bounded_run(['node', str(entry)], cwd=self.repository.path, env=environment,
                              capture_output=True, text=True, check=False)
         self.stdout += result.stdout + result.stderr
+        self.logs[step['name']] = result.stdout + result.stderr
         return ('success' if result.returncode == 0 else 'failure'), {}
 
     def _shell(self, step, expression, output_file, summary):
@@ -708,8 +717,9 @@ class Job:
             environment[key] = expression.substitute(value)
         result = bounded_run(
             ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', expression.substitute(step['run'])],
-            cwd=self.repository.path, env=environment, capture_output=True, text=True, check=False)
-        self.stdout += result.stdout + result.stderr
+            cwd=self.repository.path, env=environment, capture_output=True, text=True, check=False, merged=True)
+        self.stdout += result.stdout
+        self.logs[step['name']] = result.stdout
         outputs = {}
         if output_file.exists():
             outputs = dict(line.split('=', 1) for line in output_file.read_text().splitlines() if '=' in line)

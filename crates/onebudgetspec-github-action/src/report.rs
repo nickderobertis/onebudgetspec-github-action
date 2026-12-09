@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::catalog::{self, Disposition};
 use crate::cli::{Mode, ReportArgs, ReproduceArgs};
 use crate::finish;
+use crate::job_log::{self, JobLog};
 use crate::merged;
 use crate::proxy::{self, Wiring};
 use crate::saved::{self, NO_SAVED_RESULT};
@@ -51,6 +52,7 @@ pub struct Checked {
 }
 
 /// Run `ids` through ordinary check, enforced ones apart from report-only ones, each once.
+/// With `group`, each check's output is folded in the job log under what it measures.
 pub fn check_partitioned(
     core: &Path,
     wiring: &Wiring,
@@ -58,6 +60,7 @@ pub fn check_partitioned(
     ids: &BTreeSet<&str>,
     excluded: &[String],
     deny_credentials: bool,
+    group: Option<(&JobLog, &str)>,
 ) -> Checked {
     let selected: Vec<&ListedBudget> = catalog
         .iter()
@@ -79,7 +82,24 @@ pub fn check_partitioned(
         if budgets.is_empty() {
             continue;
         }
-        let call = ordinary_check(core, wiring, budgets, exclude, deny_credentials);
+        let names: Vec<&str> = budgets
+            .iter()
+            .map(|budget: &&&ListedBudget| budget.id.as_str())
+            .collect();
+        let title = format!(
+            "Measuring {} {} ({}): {}",
+            if is_enforced {
+                "enforced"
+            } else {
+                "report-only"
+            },
+            group.map_or("budgets", |(_, what)| what),
+            budgets.len(),
+            names.join(", ")
+        );
+        let call = job_log::grouped(group.map(|(log, _)| log), &title, || {
+            ordinary_check(core, wiring, budgets, exclude, deny_credentials)
+        });
         match call {
             Ok(report) => checked.report.results.extend(report.results),
             Err((status, reason)) => {
@@ -313,6 +333,7 @@ fn settle_rows(
     core_cli: &Path,
     wiring: &Wiring,
     phases: &mut Phases,
+    log: Option<&JobLog>,
 ) -> Settled {
     let args = config.args;
     let (shown, omitted_line) = shown_budgets(config, budgets);
@@ -352,6 +373,7 @@ fn settle_rows(
         &runnable,
         &config.excluded,
         denies_credentials(args.mode),
+        log.map(|log| (log, "budgets")),
     );
     phases.check = now() - phase_start;
     checked.report.results.append(&mut taken.results);
@@ -366,8 +388,21 @@ fn settle_rows(
     }
 }
 
-/// `report`.
+/// `report`, keeping why it stopped in the job log when it has one.
 pub fn run(args: &ReportArgs) -> Result<ExitCode, Failure> {
+    let log = args
+        .job_log
+        .as_deref()
+        .map(|directory| JobLog::open(directory, &args.out))
+        .transpose()?;
+    let answer = report(args, log.as_ref());
+    if let (Err(failure), Some(log)) = (&answer, &log) {
+        log.save_no_verdict(failure);
+    }
+    answer
+}
+
+fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> {
     let config = Config::validated(args)?;
     let started_at = args.started_at.unwrap_or_else(now);
     let out = &args.out;
@@ -402,7 +437,7 @@ pub fn run(args: &ReportArgs) -> Result<ExitCode, Failure> {
         invocation_exit,
         mut diagnostics,
         workflow,
-    } = settle_rows(&config, &budgets, &core_cli, &wiring, &mut phases);
+    } = settle_rows(&config, &budgets, &core_cli, &wiring, &mut phases, log);
 
     let phase_start = now();
     let (prior, history_cost) = read_history(&config, &wiring, workflow, &mut diagnostics);
@@ -458,7 +493,7 @@ pub fn run(args: &ReportArgs) -> Result<ExitCode, Failure> {
         .map_err(|error| Failure::output(format!("output failed: {error}")))?;
         return Ok(ExitCode::SUCCESS);
     }
-    let answer = finish::complete(out, "none")?;
+    let answer = finish::complete(out, "none", log)?;
     let markdown = std::fs::read_to_string(out.join(file::MARKDOWN)).unwrap_or_default();
     write!(std::io::stdout().lock(), "{markdown}")
         .map_err(|error| Failure::output(format!("output failed: {error}")))?;
