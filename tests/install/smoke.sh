@@ -35,10 +35,15 @@ git -C "$journey" add budgets.yaml
 git -C "$journey" -c user.name=smoke -c user.email=smoke@example.test commit --quiet -m journey
 (
   cd "$journey"
-  env -i PATH="$PATH" "$install_root/bin/$crate" report --repo owner/name --base-ref main --mode base --saved-history absent.json --out report \
-    | grep -q 'installed-journey' \
-    || { echo "smoke: the installed report did not show its budget; run it by hand to see why." >&2; exit 1; }
-  env -i PATH="$PATH" "$install_root/bin/$crate" reproduce --input report/comparison-input.json \
-    | grep -q 'installed-journey' \
-    || { echo "smoke: the installed reproduce did not show its budget; run it by hand to see why." >&2; exit 1; }
+  # Captured before matching: grep -q in a pipe can exit before the writer, failing it under pipefail.
+  if ! report_out=$(env -i PATH="$PATH" "$install_root/bin/$crate" report --repo owner/name --base-ref main --mode base --saved-history absent.json --out report) \
+    || ! grep -q 'installed-journey' <<<"$report_out"; then
+    echo "smoke: the installed report did not show its budget; run it by hand to see why." >&2
+    exit 1
+  fi
+  if ! reproduce_out=$(env -i PATH="$PATH" "$install_root/bin/$crate" reproduce --input report/comparison-input.json) \
+    || ! grep -q 'installed-journey' <<<"$reproduce_out"; then
+    echo "smoke: the installed reproduce did not show its budget; run it by hand to see why." >&2
+    exit 1
+  fi
 )
