@@ -135,8 +135,9 @@ Report-only and informational; none of these fails the check:
 
 Each enforced budget failing the check also gets one error annotation, such as
 `over-limit: 70 count, max 40 count, 30 count over`, shown on the pull request's checks page. A report-only, flagged or
-within-budget one gets none. When no verdict exists, the step says why instead: the tools did not install, or the report
-stopped, as when a budgets file is invalid. What the core's `check` prints while measuring, its progress lines and the
+within-budget one gets none. When no verdict exists, the step says why instead: the tools did not install, the report
+stopped, as when a budgets file is invalid, or the enforced budgets' check could not run at all, which also gets one
+error annotation naming that cause and its exit, and keeps the job's nonzero exit. What the core's `check` prints while measuring, its progress lines and the
 output tails of failing budgets, is folded into collapsed groups titled with what they measure, such as
 `Measuring enforced budgets (2): over-limit, steady-enforced`, in `Check and compare` and, for this job's own telemetry,
 in the step that posts the report. The text is kept in the runner's temporary directory beside the action's own state,

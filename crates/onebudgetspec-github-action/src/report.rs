@@ -49,6 +49,8 @@ pub struct Checked {
     pub unavailable: Vec<UnavailableBudget>,
     /// The exit of a check that could not run at all.
     pub invocation_exit: Option<i32>,
+    /// Why that check could not run, when it could not.
+    pub invocation_reason: Option<String>,
 }
 
 /// Run `ids` through ordinary check, enforced ones apart from report-only ones, each once.
@@ -76,6 +78,7 @@ pub fn check_partitioned(
         },
         unavailable: Vec::new(),
         invocation_exit: None,
+        invocation_reason: None,
     };
     let partitions = [(&enforced, excluded, true), (&report_only, &[][..], false)];
     for (budgets, exclude, is_enforced) in partitions {
@@ -105,6 +108,7 @@ pub fn check_partitioned(
             Err((status, reason)) => {
                 if is_enforced {
                     checked.invocation_exit = Some(status);
+                    checked.invocation_reason = Some(reason.clone());
                 }
                 checked
                     .unavailable
@@ -322,6 +326,7 @@ struct Settled {
     current: BudgetRun,
     own: Vec<(String, PathBuf)>,
     invocation_exit: Option<i32>,
+    invocation_reason: Option<String>,
     diagnostics: Vec<String>,
     /// The looked-up workflow the history read still needs, if it reads the host.
     workflow: Option<Result<u64, String>>,
@@ -378,11 +383,13 @@ fn settle_rows(
     phases.check = now() - phase_start;
     checked.report.results.append(&mut taken.results);
     let invocation_exit = checked.invocation_exit;
+    let invocation_reason = checked.invocation_reason.clone();
     let current = current_run(config, budgets.to_vec(), checked, unavailable, taken.notes);
     Settled {
         current,
         own,
         invocation_exit,
+        invocation_reason,
         diagnostics,
         workflow,
     }
@@ -435,6 +442,7 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
         current,
         own,
         invocation_exit,
+        invocation_reason,
         mut diagnostics,
         workflow,
     } = settle_rows(&config, &budgets, &core_cli, &wiring, &mut phases, log);
@@ -476,6 +484,7 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
         "omit_labels": config.omitted,
         "destination": destination(args).map(|to| json!({"change_url": to.change_url, "key": to.key})),
         "invocation_exit": invocation_exit,
+        "invocation_reason": invocation_reason,
         "phased": args.phased,
         "deny_credentials": denies_credentials(args.mode),
         "history_cost": history_cost,

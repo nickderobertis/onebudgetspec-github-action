@@ -113,9 +113,9 @@ pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<E
     }
     let core_cli = tools::locate(tools::CORE)?;
     apply_reasons(&mut current, not_run);
-    let mut own_check_exit = None;
+    let mut own_unchecked = None;
     if changed {
-        own_check_exit = judge_own(
+        own_unchecked = judge_own(
             &core_cli,
             &wiring,
             &own,
@@ -133,7 +133,7 @@ pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<E
         rolling,
         &input.baseline,
         &current,
-        own_check_exit,
+        own_unchecked.as_ref().map(|(code, _)| *code),
         &mut diagnostics,
     )?;
     let phase_start = report::now();
@@ -164,10 +164,14 @@ pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<E
         )?;
     }
     report::save_report(out, &mut compared, &diagnostics)?;
+    let unchecked = unchecked(&continuation).or(own_unchecked);
     if let Some(log) = log {
-        log.save_verdict(&compared)?;
+        match &unchecked {
+            Some((code, reason)) => log.save_unchecked(*code, reason)?,
+            None => log.save_verdict(&compared)?,
+        }
     }
-    let exit_status = job_exit(&continuation, own_check_exit, &compared);
+    let exit_status = unchecked.map_or_else(|| compared.exit_code(), |(code, _)| code);
     if phased {
         writeln!(std::io::stdout().lock(), "final-upload={changed}")
             .map_err(|error| Failure::output(format!("output failed: {error}")))?;
@@ -194,18 +198,21 @@ fn persistence(phased: bool, no_own_commands: bool) -> &'static str {
     }
 }
 
-/// A check that could not run at all outranks the ordinary verdict.
-fn job_exit(continuation: &Value, own_check_exit: Option<i32>, compared: &ComparisonReport) -> i32 {
-    continuation["invocation_exit"]
+/// The exit and reason the first phase recorded for an enforced check that could not run at all.
+/// Such a check leaves no verdict, and its exit outranks the ordinary one.
+fn unchecked(continuation: &Value) -> Option<(i32, String)> {
+    let code = continuation["invocation_exit"]
         .as_i64()
         .and_then(|code| i32::try_from(code).ok())
-        .filter(|code| *code != 0)
-        .or(own_check_exit)
-        .unwrap_or_else(|| compared.exit_code())
+        .filter(|code| *code != 0)?;
+    let reason = continuation["invocation_reason"]
+        .as_str()
+        .unwrap_or("no reason was recorded");
+    Some((code, reason.to_owned()))
 }
 
-/// Run the own commands through ordinary check and settle their rows, answering a check that
-/// could not run at all.
+/// Run the own commands through ordinary check and settle their rows, answering the exit and
+/// reason of an enforced check that could not run at all.
 fn judge_own(
     core_cli: &Path,
     wiring: &proxy::Wiring,
@@ -213,7 +220,7 @@ fn judge_own(
     current: &mut BudgetRun,
     deny_credentials: bool,
     log: Option<&JobLog>,
-) -> Option<i32> {
+) -> Option<(i32, String)> {
     let ids: BTreeSet<&str> = own.iter().map(|(id, _)| id.as_str()).collect();
     let checked = report::check_partitioned(
         core_cli,
@@ -230,7 +237,12 @@ fn judge_own(
     current.unavailable.extend(checked.unavailable);
     current.results.results.extend(checked.report.results);
     current.completed_at = timestamp();
-    checked.invocation_exit
+    checked.invocation_exit.map(|code| {
+        let reason = checked
+            .invocation_reason
+            .unwrap_or_else(|| "no reason was recorded".to_owned());
+        (code, reason)
+    })
 }
 
 /// Post the run's one comment, keeping what became of it in `diagnostics` and its seconds in the

@@ -83,12 +83,17 @@ finish() {
 }
 
 # The verdict leads this step's log: the core's text report, then an error annotation per
-# enforced budget failing the check. Without one, why none exists.
+# enforced budget failing the check. Without one, why none exists, and an enforced check that
+# could not run at all also gets its one annotation.
 verdict() {
   if [ -f "$state/verdict.txt" ]; then
     # llmlint: ignore[tool_output_is_signal] this output is the step's answer on every run: the action's contract prints the verdict a passing check reaches too, so a reader of a green job sees it passed and what it flagged.
     cat "$state/verdict.txt"
     # llmlint: ignore[tool_output_is_signal] each annotation names a failing budget with its value against its limit, which is the next action's subject; the remedy, lowering the figure or deliberately changing the limit, is the repository's decision and not one this action can name.
+    [ ! -f "$state/annotations.txt" ] || cat "$state/annotations.txt"
+  elif [ -f "$state/unchecked.txt" ]; then
+    printf 'No budget verdict: the enforced budgets'"'"' check could not run: %s. Fix what it names and re-run the job.\n' "$(cat "$state/unchecked.txt")"
+    # llmlint: ignore[tool_output_is_signal] the one annotation names why the job failed with no verdict, on the checks page where a reader looks first; its remedy is the reason it carries.
     [ ! -f "$state/annotations.txt" ] || cat "$state/annotations.txt"
   elif [ -f "$state/install-failed" ]; then
     printf 'No budget verdict: the report tools were not installed: %s. Fix that, as the "Install the report tools" step'"'"'s warning says, and re-run the job.\n' "$(cat "$state/install-failed")"

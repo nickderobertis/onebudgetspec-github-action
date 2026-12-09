@@ -848,6 +848,23 @@ class JobLog(Journey):
         self.assertIn('budgets.yaml', line)
         self.assertIn('refused', line)
 
+    def test_an_enforced_check_that_cannot_run_says_why_no_verdict_exists_in_one_annotation(self):
+        # The first budget's own command breaks the catalog, so the real core refuses the later check of the job's figures.
+        self.repository.write('budgets.yaml', budgets_yaml([
+            ('steady', reported(5, "echo 'not: [a catalog' > budgets.yaml;"), {}),
+            ('own-seconds', OWN, {'unit': 'seconds', 'threshold': 120}),
+        ]))
+        job = self.base(self.repository.commit('a catalog its first budget breaks'))
+        self.assertEqual(job.exit_code, 2, job.stdout)
+        self.assertIn('ordinary check could not run', job.rows()['own-seconds']['unavailable'])
+        log = job.logs[CONCLUDE_STEP]
+        self.assertNotIn('passed', log)
+        [line, annotation] = log.splitlines()
+        self.assertTrue(line.startswith("No budget verdict: the enforced budgets' check could not run: exit 2: exit Some(2), no report: "), line)
+        self.assertTrue(line.endswith('. Fix what it names and re-run the job.'), line)
+        self.assertTrue(annotation.startswith("::error title=Budget check could not run::no budget verdict: the enforced budgets' check could not run, exit 2: "), annotation)
+        self.assertEqual([line for line in job.stdout.splitlines() if line.startswith('::error')], [annotation])
+
     def test_tools_that_did_not_install_say_why_no_verdict_exists(self):
         self.repository.write('budgets.yaml', budgets_yaml([('over-budget', reported(500), {})]))
         self.host.assets = {}
@@ -2152,12 +2169,18 @@ class Degraded(Journey):
         real, directory = self.tools()
         # llmlint: ignore[e2e_not_mocked] the real core always writes a readable report when it exits zero, so only a scripted core can reach this refusal; everything past its `check` answer stays real.
         self.script(directory / 'onebudgetspec', f'[ "$1" = check ] && {{ echo broken; exit 0; }}\nexec "{real}/onebudgetspec" "$@"\n')
-        with tempfile.TemporaryDirectory() as out:
-            answer = self.direct(directory, '--base-ref', 'main', '--mode', 'base', '--workflow', '1', '--out', out)
+        with tempfile.TemporaryDirectory() as out, tempfile.TemporaryDirectory() as log:
+            answer = self.direct(directory, '--base-ref', 'main', '--mode', 'base', '--workflow', '1', '--out', out,
+                                 '--job-log', log)
             self.assertEqual(answer.returncode, 3, answer.stderr)
             report = json.loads((Path(out) / 'comparison-report.json').read_text())
             self.assertIn('ordinary check could not run', report['rows'][0]['unavailable'])
             self.assertFalse((Path(out) / 'rolling-history.json').exists(), 'incomplete results are never appended')
+            # No verdict exists: the job log keeps the exit and reason the first phase recorded, never the core's text.
+            self.assertEqual(sorted(path.name for path in Path(log).iterdir()), ['annotations.txt', 'unchecked.txt'])
+            self.assertTrue((Path(log) / 'unchecked.txt').read_text().startswith('exit 3: exit Some(0), no report: '))
+            [annotation] = (Path(log) / 'annotations.txt').read_text().splitlines()
+            self.assertTrue(annotation.startswith('::error title=Budget check could not run::'), annotation)
 
     def test_an_own_telemetry_check_with_no_report_is_never_a_success(self):
         self.repository.write('budgets.yaml', budgets_yaml([
