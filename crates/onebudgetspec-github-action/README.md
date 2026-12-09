@@ -196,9 +196,9 @@ onebudgetspec-github-action report --repo OWNER/NAME --base-ref main --mode base
 It needs `onebudgetspec` (`pip install onebudgetspec-cli`) on `PATH`, and to read history or post also
 `onebudgetspec-plugin-onevcs` and `gh`, authenticated by `GH_TOKEN`. Run it in a checkout.
 
-`--job-log DIR`, on `report` and `finish`, is what the action passes for its job log: outside `--out`, it receives
-`verdict.txt`, the core's text report, and `annotations.txt`, one `::error` line per enforced budget failing the
-check, or `no-verdict.txt` with why none exists, and the core's measuring output is folded into `::group::` blocks.
+`--job-log DIR`, on `report` and `finish`, is what the action passes for its job log: a directory outside `--out`
+that receives the verdict the conclude step prints, as described under [The job log](#the-job-log), and folds the
+core's measuring output into collapsed groups.
 
 Reproduce any job offline from its saved input, with nothing executed:
 

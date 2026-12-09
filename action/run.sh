@@ -90,11 +90,11 @@ verdict() {
     cat "$state/verdict.txt"
     [ ! -f "$state/annotations.txt" ] || cat "$state/annotations.txt"
   elif [ -f "$state/install-failed" ]; then
-    printf 'No budget verdict: the report tools were not installed: %s\n' "$(cat "$state/install-failed")"
+    printf 'No budget verdict: the report tools were not installed: %s. Fix that, as the "Install the report tools" step'"'"'s warning says, and re-run the job.\n' "$(cat "$state/install-failed")"
   elif [ -f "$state/no-verdict.txt" ]; then
-    printf 'No budget verdict: the report stopped: %s\n' "$(cat "$state/no-verdict.txt")"
+    printf 'No budget verdict: the report stopped: %s. Fix what it names and re-run the job.\n' "$(cat "$state/no-verdict.txt")"
   else
-    echo "No budget verdict: the report stopped before reaching one; see the \"Check and compare\" step's log."
+    echo "No budget verdict: the report stopped before reaching one. Fix what the \"Check and compare\" step's log names and re-run the job."
   fi
 }
 

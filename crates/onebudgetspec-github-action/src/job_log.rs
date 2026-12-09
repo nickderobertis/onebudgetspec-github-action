@@ -33,12 +33,7 @@ impl JobLog {
     /// The job log in `directory`, created if needed and emptied of an earlier run's verdict.
     /// It must lie outside `out`, whose whole tree the action uploads.
     pub fn open(directory: &Path, out: &Path) -> Result<Self, Failure> {
-        let absolute = |path: &Path| {
-            std::path::absolute(path).map_err(|error| {
-                Failure::invalid(format!("cannot resolve {}: {error}", path.display()))
-            })
-        };
-        if absolute(directory)?.starts_with(absolute(out)?) {
+        if resolved(directory)?.starts_with(resolved(out)?) {
             return Err(Failure::invalid(format!(
                 "--job-log {} lies inside --out {}, whose files are uploaded; choose a directory outside it",
                 directory.display(),
@@ -89,6 +84,27 @@ impl JobLog {
             format!("{}\n", one_line(&failure.to_string())).as_bytes(),
         );
     }
+}
+
+/// `path` absolute with every symlink of its existing part resolved, so a link cannot carry a
+/// directory into `--out` unseen. Neither directory need exist yet, and nothing is created.
+fn resolved(path: &Path) -> Result<PathBuf, Failure> {
+    let cannot = |error: std::io::Error| {
+        Failure::invalid(format!("cannot resolve {}: {error}", path.display()))
+    };
+    let absolute = std::path::absolute(path).map_err(cannot)?;
+    let mut existing = absolute.as_path();
+    let mut missing = Vec::new();
+    while !existing.exists() {
+        let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
+            break;
+        };
+        missing.push(name);
+        existing = parent;
+    }
+    let mut answer = existing.canonicalize().map_err(cannot)?;
+    answer.extend(missing.iter().rev());
+    Ok(answer)
 }
 
 /// Run `measure` with its output folded under `title` when `log` is set, so the job log's own

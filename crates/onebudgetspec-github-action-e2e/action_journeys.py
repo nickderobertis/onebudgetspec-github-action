@@ -787,10 +787,14 @@ class JobLog(Journey):
     def assert_verdict_leads_the_conclude_log(self, job):
         """The conclude step opens with the verdict it reads from the runner state directory, outside
         every group and outside the uploaded output directory, which the base run's files fill alone."""
+        log = job.logs[CONCLUDE_STEP]
+        printed = ''.join(line for line in log.splitlines(keepends=True) if not line.startswith('::error'))
+        # Where the verdict is kept is the property under test: the runner state directory, which no
+        # upload step is given, so the uploaded results below stay what the base uploaded.
         verdict = job.temp / 'onebudgetspec-action' / 'verdict.txt'
         self.assertFalse(verdict.is_relative_to(job.out))
-        log = job.logs[CONCLUDE_STEP]
-        self.assertTrue(log.startswith(verdict.read_text()), log)
+        self.assertEqual(verdict.read_text(), printed)
+        self.assertTrue(log.startswith(printed), log)
         outside, groups = folds(self, log)
         self.assertEqual(groups, [])
         # Exactly what the same journey's two upload steps were given on the base, before this verdict existed.
@@ -804,14 +808,15 @@ class JobLog(Journey):
             pair.mkdir()
             for name in ('comparison-report.json', 'report.md'):
                 shutil.copy2(job.out / name, pair / name)
-            shutil.copy2(verdict, pair / 'verdict.txt')
+            (pair / 'verdict.txt').write_text(printed)
         return log
 
     def test_a_failing_budget_leads_the_conclude_log_and_is_its_one_annotation(self):
         job = self.based_change(over=70, drift=20, steady=8)
         self.assertEqual(job.exit_code, 1, job.stdout)
-        self.assertEqual({budget: row.get('flag') for budget, row in job.rows().items() if row.get('flag')},
-                         {'over-limit': True, 'steady-enforced': True, 'drift-a': True, 'drift-b': True})
+        # This job's own seconds may move too; the four figures that moved from a constant base always do.
+        flagged = {budget for budget, row in job.rows().items() if row.get('flag')}
+        self.assertLessEqual({'over-limit', 'steady-enforced', 'drift-a', 'drift-b'}, flagged)
         self.assertIn('report-only measurement failed', job.rows()['release-figure']['unavailable'])
         self.assert_measuring_output_folded(job, failing=['over-limit', 'release-figure'])
         log = self.assert_verdict_leads_the_conclude_log(job)
@@ -1978,9 +1983,11 @@ class DirectTool(Journey):
             env={**clean_environment(), 'JOURNEY_COUNTS': str(self.counts)})
 
     def test_a_job_log_outside_actions_saves_the_verdict_or_why_none_exists(self):
+        # What a workflow command must escape: the `:` in the title property, a `%` in the message. The
+        # core refuses a budgets path holding `,` or `:`, so no file property carries one.
         self.repository.write('budgets.yaml', budgets_yaml([
             ('steady', reported(5), {}),
-            ('broken', ['bash', '-c', f'{COUNT} echo "no figure today" >&2; exit 9'], {}),
+            ('broken', ['bash', '-c', f'{COUNT} echo "100% no figure today" >&2; exit 9'], {}),
             ('shadow', reported(500), {'labels': ['provisional']}),
         ]))
         _, driver = self.driver()
@@ -2007,12 +2014,20 @@ class DirectTool(Journey):
                 'Budget check failed: 1 of 2 enforced budgets fails it.\n  broken: measurement failed: '))
             [annotation] = (log / 'annotations.txt').read_text().splitlines()
             self.assertTrue(annotation.startswith(
-                '::error file=budgets.yaml,title=Budget measurement failed%3A broken::broken: measurement failed: '), annotation)
-            self.assertIn('no figure today', annotation)
+                '::error file=budgets.yaml,title=Budget measurement failed%3A broken::broken: measurement failed: '),
+                annotation)
+            self.assertIn('100%25 no figure today', annotation)
+            self.assertNotIn('100% ', annotation)
             self.assertEqual([line for line in answer.stderr.splitlines() if line.startswith('::')], [
                 '::group::Measuring enforced budgets (2): steady, broken', '::endgroup::',
                 '::group::Measuring report-only budgets (1): shadow', '::endgroup::'])
             self.assertFalse([name for name in os.listdir(out) if 'verdict' in name or 'annotation' in name])
+
+            # A link from outside into --out is inside it.
+            (Path(directory) / 'linked').symlink_to(out)
+            linked = run(str(Path(directory) / 'linked' / 'log'))
+            self.assertEqual(linked.returncode, 2, linked.stderr)
+            self.assertIn('lies inside --out', linked.stderr)
 
             self.repository.write('budgets.yaml', 'schema_version: 1\nbudgets: [{unknown: key}]\n')
             refused = run(str(log))
