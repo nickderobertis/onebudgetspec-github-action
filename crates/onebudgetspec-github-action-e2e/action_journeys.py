@@ -789,8 +789,7 @@ class JobLog(Journey):
         every group and outside the uploaded output directory, which the base run's files fill alone."""
         log = job.logs[CONCLUDE_STEP]
         printed = ''.join(line for line in log.splitlines(keepends=True) if not line.startswith('::error'))
-        # Where the verdict is kept is the property under test: the runner state directory, which no
-        # upload step is given, so the uploaded results below stay what the base uploaded.
+        # llmlint: ignore[tests_mirror_real_usage] where the verdict is kept is the property under test: the action's contract keeps it in the runner state directory, which no upload step is given, and only reading that directory proves the printed verdict came from there rather than from the uploaded output directory.
         verdict = job.temp / 'onebudgetspec-action' / 'verdict.txt'
         self.assertFalse(verdict.is_relative_to(job.out))
         self.assertEqual(verdict.read_text(), printed)
@@ -798,6 +797,7 @@ class JobLog(Journey):
         outside, groups = folds(self, log)
         self.assertEqual(groups, [])
         # Exactly what the same journey's two upload steps were given on the base, before this verdict existed.
+        # llmlint: ignore[tests_mirror_real_usage] the contract is that each upload step is given no new file; a downloaded artifact drops hidden files, so only the directory as the real upload-artifact step received it shows a verdict file was never placed under .state either.
         uploaded = ['.state/bin/gh', '.state/continuation.json', '.state/prior-rolling.json', '.state/rest.jsonl',
                     'budget-run.json', 'comparison-input.json', 'comparison-report.json', 'report-job.json', 'report.md']
         self.assertEqual(job.uploaded, {'main-upload': uploaded, 'final-upload': uploaded})
