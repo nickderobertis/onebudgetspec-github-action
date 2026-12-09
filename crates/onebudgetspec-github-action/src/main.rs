@@ -5,6 +5,7 @@
 mod catalog;
 mod cli;
 mod finish;
+mod job_log;
 mod merged;
 mod proxy;
 mod report;

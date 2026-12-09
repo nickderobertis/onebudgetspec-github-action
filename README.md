@@ -114,6 +114,34 @@ loses entries or refuses runs gives one line per distinct reason, such as `10 hi
 `2 history runs refused: <reason>`, with no run id or commit. The flags of the pull request's earlier heads follow,
 folded, then the hidden history that carries them to the next head.
 
+### The job log
+
+The last step, `Conclude with the ordinary budget verdict`, opens its log with the core's plain-text report: whether the
+check failed or passed, each enforced budget failing it with its value against its limit, how many are within their limits,
+then, under a heading saying none of them fails the check, report-only failures, flags, budgets not measured and
+baseline notes, and last the run and its diagnostics. For example:
+
+```text
+Budget check failed: 1 of 3 enforced budgets fails it.
+  over-limit: 70 count, max 40 count, 30 count over
+
+2 enforced and 2 report-only budgets within their limits.
+
+Report-only and informational; none of these fails the check:
+  Moved against the base by at least one SD (2):
+    drift-a: 20 count against base mean 10 count, SD 0 count: +10 count, from a constant base, +100%
+    ...
+```
+
+Each enforced budget failing the check also gets one error annotation, such as
+`over-limit: 70 count, max 40 count, 30 count over`, shown on the pull request's checks page. A report-only, flagged or
+within-budget one gets none. When no verdict exists, the step says why instead: the tools did not install, or the report
+stopped, as when a budgets file is invalid. What the core's `check` prints while measuring, its progress lines and the
+output tails of failing budgets, is folded into collapsed groups titled with what they measure, such as
+`Measuring enforced budgets (2): over-limit, steady-enforced`, in `Check and compare` and, for this job's own telemetry,
+in the step that posts the report. The text is kept in the runner's temporary directory beside the action's own state,
+outside the uploaded results, so no artifact changes.
+
 ### What each run saves
 
 The artifact holds `budget-run.json`, `comparison-input.json`, `comparison-report.json`, `report.md` and `report-job.json`,
@@ -167,6 +195,10 @@ onebudgetspec-github-action report --repo OWNER/NAME --base-ref main --mode base
 
 It needs `onebudgetspec` (`pip install onebudgetspec-cli`) on `PATH`, and to read history or post also
 `onebudgetspec-plugin-onevcs` and `gh`, authenticated by `GH_TOKEN`. Run it in a checkout.
+
+`--job-log DIR`, on `report` and `finish`, is what the action passes for its job log: a directory outside `--out`
+that receives the verdict the conclude step prints, as described under [The job log](#the-job-log), and folds the
+core's measuring output into collapsed groups.
 
 Reproduce any job offline from its saved input, with nothing executed:
 

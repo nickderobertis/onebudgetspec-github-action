@@ -61,7 +61,7 @@ report() {
     --repo "$REPOSITORY" --head-sha "$HEAD_SHA" --base-ref "$base_ref" --base-sha "$BASE_SHA" \
     --run-id "$RUN_ID" --run-url "$SERVER_URL/$REPOSITORY/actions/runs/$RUN_ID" --attempt "$RUN_ATTEMPT" \
     --mode "$mode" --read-only-reason "$read_only_reason" --change-url "$change_url" \
-    --out "$out" --phased \
+    --out "$out" --phased --job-log "$state" \
     --started-at "$(cat "$state/started-at")" \
     --install-seconds "$(cat "$state/install-seconds")" \
     >> "$GITHUB_OUTPUT" || code=$?
@@ -78,11 +78,29 @@ finish() {
   # A report that never produced a continuation has nothing to finish, and its exit stands.
   [ -f "$out/.state/continuation.json" ] || return 0
   local code=0
-  "$driver" finish --out "$out" --main-upload "$MAIN_UPLOAD" >> "$GITHUB_OUTPUT" || code=$?
+  "$driver" finish --out "$out" --main-upload "$MAIN_UPLOAD" --job-log "$state" >> "$GITHUB_OUTPUT" || code=$?
   printf '%s\n' "$code" > "$exit_file"
 }
 
+# The verdict leads this step's log: the core's text report, then an error annotation per
+# enforced budget failing the check. Without one, why none exists.
+verdict() {
+  if [ -f "$state/verdict.txt" ]; then
+    # llmlint: ignore[tool_output_is_signal] this output is the step's answer on every run: the action's contract prints the verdict a passing check reaches too, so a reader of a green job sees it passed and what it flagged.
+    cat "$state/verdict.txt"
+    # llmlint: ignore[tool_output_is_signal] each annotation names a failing budget with its value against its limit, which is the next action's subject; the remedy, lowering the figure or deliberately changing the limit, is the repository's decision and not one this action can name.
+    [ ! -f "$state/annotations.txt" ] || cat "$state/annotations.txt"
+  elif [ -f "$state/install-failed" ]; then
+    printf 'No budget verdict: the report tools were not installed: %s. Fix that, as the "Install the report tools" step'"'"'s warning says, and re-run the job.\n' "$(cat "$state/install-failed")"
+  elif [ -f "$state/no-verdict.txt" ]; then
+    printf 'No budget verdict: the report stopped: %s. Fix what it names and re-run the job.\n' "$(cat "$state/no-verdict.txt")"
+  else
+    echo "No budget verdict: the report stopped before reaching one. Fix what the \"Check and compare\" step's log names and re-run the job."
+  fi
+}
+
 conclude() {
+  verdict
   [ ! -f "$out/report.md" ] || summarize "$out/report.md"
   if [ "${FINAL_UPLOAD:-skipped}" = failure ]; then
     echo "::warning::the final result upload failed: artifact $ARTIFACT_NAME-main holds the results without this job's own-command verdicts, and this commit is lost from the base history."

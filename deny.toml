@@ -5,6 +5,9 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained and has no fixed release; replacing it is tracked as a follow-up" },
+]
 
 [licenses]
 version = 2

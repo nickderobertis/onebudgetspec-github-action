@@ -135,6 +135,12 @@ pub struct ReportArgs {
     /// judges this job's own telemetry and delivers the one comment.
     #[arg(long)]
     pub phased: bool,
+    /// A directory outside --out receiving what a GitHub Actions job log shows: the core's text
+    /// report and an error annotation per enforced budget failing the check, or why no verdict
+    /// exists. The core's measuring output is folded into collapsed groups. The action passes
+    /// its runner state directory.
+    #[arg(long)]
+    pub job_log: Option<PathBuf>,
 }
 
 /// `finish`'s arguments.
@@ -146,6 +152,12 @@ pub struct FinishArgs {
     /// How the main result upload ended, as the workflow reports it.
     #[arg(long, default_value = "success")]
     pub main_upload: String,
+    /// A directory outside --out receiving what a GitHub Actions job log shows: the core's text
+    /// report and an error annotation per enforced budget failing the check, or why no verdict
+    /// exists. The core's measuring output is folded into collapsed groups. The action passes
+    /// its runner state directory.
+    #[arg(long)]
+    pub job_log: Option<PathBuf>,
 }
 
 /// `reproduce`'s arguments.

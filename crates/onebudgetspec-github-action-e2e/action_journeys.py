@@ -705,6 +705,159 @@ class Diagnostics(Journey):
         self.assertIn('cannot download', job.summary)
 
 
+
+CHECK_STEP = 'Check and compare'
+FINISH_STEP = "Stop the timer, judge this job's own telemetry and post the report"
+CONCLUDE_STEP = 'Conclude with the ordinary budget verdict'
+# A line each budget command writes to stderr while it is measured.
+MEASURING = 'echo "measuring output of $ONEBUDGETSPEC_BUDGET_ID" >&2;'
+
+
+def folds(test, log):
+    """A step log's lines outside every group, and each group as (title, lines). Groups close in the
+    step that opens them and never nest, as the runner folds them."""
+    outside, groups, current = [], [], None
+    for line in log.splitlines():
+        if line.startswith('::group::'):
+            test.assertIsNone(current, f'a group opens inside another:\n{log}')
+            current = (line.removeprefix('::group::'), [])
+        elif line == '::endgroup::':
+            test.assertIsNotNone(current, f'a group closes that never opened:\n{log}')
+            groups.append(current)
+            current = None
+        else:
+            (current[1] if current else outside).append(line)
+    test.assertIsNone(current, f'a group stays open past its step:\n{log}')
+    return outside, groups
+
+
+class JobLog(Journey):
+    """The job log: the core's measuring output folded away, and the verdict leading the conclude step."""
+
+    def job_log_catalog(self, over, drift, steady):
+        """One enforced budget at `over` against 40, an enforced one and two report-only ones that only
+        move, a report-only one whose measurement fails, and this job's own enforced figure."""
+        for budget, value in {'over-limit': over, 'steady-enforced': steady, 'drift-a': drift, 'drift-b': drift}.items():
+            self.repository.write(f'values-{budget}', f'{value}\n')
+        self.repository.write('scripts/figures.sh', f'{COUNT} {MEASURING} echo "onevcs is not on PATH" >&2\nexit 1\n')
+        self.repository.write('budgets.yaml', budgets_yaml([
+            ('over-limit', from_data(MEASURING), {'threshold': 40}),
+            ('steady-enforced', from_data(MEASURING), {}),
+            ('drift-a', from_data(MEASURING), {'labels': ['provisional']}),
+            ('drift-b', from_data(MEASURING), {'labels': ['provisional']}),
+            ('release-figure', ['bash', 'scripts/figures.sh'], {'labels': ['provisional']}),
+        ]))
+        self.repository.write('.github/reporting/budgets.yaml', budgets_yaml([
+            ('job-seconds', OWN, {'unit': 'seconds', 'threshold': 120, 'labels': ['ci-report']}),
+        ]))
+
+    def based_change(self, over, drift, steady):
+        """A pull request moving the figures from a base history that held them constant."""
+        self.job_log_catalog(over=10, drift=10, steady=5)
+        self.repository.commit('catalog')
+        commits = [self.base().sha for _ in range(6)]
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        self.job_log_catalog(over=over, drift=drift, steady=steady)
+        return self.pull_request(self.repository.commit('a change'), commits[-1])
+
+    def assert_measuring_output_folded(self, job, failing):
+        """Everything core's check writes while measuring sits in a group titled with what it measures:
+        a progress line per budget, and the output tail of each `failing` one."""
+        outside, groups = folds(self, job.logs[CHECK_STEP])
+        self.assertEqual([title for title, _ in groups], [
+            'Measuring enforced budgets (2): over-limit, steady-enforced',
+            'Measuring report-only budgets (3): drift-a, drift-b, release-figure'])
+        folded = [line for _, lines in groups for line in lines]
+        progress = [line.split(' (')[0] for line in folded if line.startswith('onebudgetspec: measuring ')]
+        self.assertEqual(progress, [f'onebudgetspec: measuring {budget}' for budget in
+                                    ('over-limit', 'steady-enforced', 'drift-a', 'drift-b', 'release-figure')])
+        tails = sorted(line.strip().removeprefix('measuring output of ') for line in folded if 'measuring output of' in line)
+        self.assertEqual(tails, sorted(failing))
+        self.assertIn('    onevcs is not on PATH', folded)
+        for line in outside:
+            self.assertFalse(line.startswith('onebudgetspec: ') or 'measuring output' in line or 'onevcs is not' in line,
+                             f'{line!r} is measuring output outside every group:\n{job.logs[CHECK_STEP]}')
+
+        outside, groups = folds(self, job.logs[FINISH_STEP])
+        self.assertEqual([title for title, _ in groups],
+                         ["Measuring enforced budgets reading this job's own telemetry (1): job-seconds"])
+        self.assertIn('onebudgetspec: measuring job-seconds (1/1)', groups[0][1])
+        self.assertFalse([line for line in outside if line.startswith('onebudgetspec: ')], job.logs[FINISH_STEP])
+
+    def assert_verdict_leads_the_conclude_log(self, job):
+        """The conclude step opens with the verdict it reads from the runner state directory, outside
+        every group and outside the uploaded output directory, which the base run's files fill alone."""
+        log = job.logs[CONCLUDE_STEP]
+        printed = ''.join(line for line in log.splitlines(keepends=True) if not line.startswith('::error'))
+        # llmlint: ignore[tests_mirror_real_usage] where the verdict is kept is the property under test: the action's contract keeps it in the runner state directory, which no upload step is given, and only reading that directory proves the printed verdict came from there rather than from the uploaded output directory.
+        verdict = job.temp / 'onebudgetspec-action' / 'verdict.txt'
+        self.assertFalse(verdict.is_relative_to(job.out))
+        self.assertEqual(verdict.read_text(), printed)
+        self.assertTrue(log.startswith(printed), log)
+        outside, groups = folds(self, log)
+        self.assertEqual(groups, [])
+        # Exactly what the same journey's two upload steps were given on the base, before this verdict existed.
+        # llmlint: ignore[tests_mirror_real_usage] the contract is that each upload step is given no new file; a downloaded artifact drops hidden files, so only the directory as the real upload-artifact step received it shows a verdict file was never placed under .state either.
+        uploaded = ['.state/bin/gh', '.state/continuation.json', '.state/prior-rolling.json', '.state/rest.jsonl',
+                    'budget-run.json', 'comparison-input.json', 'comparison-report.json', 'report-job.json', 'report.md']
+        self.assertEqual(job.uploaded, {'main-upload': uploaded, 'final-upload': uploaded})
+        rendered = os.environ.get('JOURNEY_RENDERED')
+        if rendered:
+            # The Rust half holds the verdict to the released core's text render of the saved report.
+            pair = Path(rendered) / self.id().rsplit('.', 1)[-1]
+            pair.mkdir()
+            for name in ('comparison-report.json', 'report.md'):
+                shutil.copy2(job.out / name, pair / name)
+            (pair / 'verdict.txt').write_text(printed)
+        return log
+
+    def test_a_failing_budget_leads_the_conclude_log_and_is_its_one_annotation(self):
+        job = self.based_change(over=70, drift=20, steady=8)
+        self.assertEqual(job.exit_code, 1, job.stdout)
+        # This job's own seconds may move too; the four figures that moved from a constant base always do.
+        flagged = {budget for budget, row in job.rows().items() if row.get('flag')}
+        self.assertLessEqual({'over-limit', 'steady-enforced', 'drift-a', 'drift-b'}, flagged)
+        self.assertIn('report-only measurement failed', job.rows()['release-figure']['unavailable'])
+        self.assert_measuring_output_folded(job, failing=['over-limit', 'release-figure'])
+        log = self.assert_verdict_leads_the_conclude_log(job)
+        self.assertEqual(log.splitlines()[:2], [
+            'Budget check failed: 1 of 3 enforced budgets fails it.',
+            '  over-limit: 70 count, max 40 count, 30 count over'])
+        annotation = ('::error file=budgets.yaml,title=Budget over its limit%3A over-limit::'
+                      'over-limit: 70 count, max 40 count, 30 count over')
+        self.assertIn(f'\n{annotation}\n', log)
+        self.assertEqual([line for line in job.stdout.splitlines() if line.startswith('::error')], [annotation])
+
+    def test_a_passing_check_says_so_and_counts_its_flags_without_an_annotation(self):
+        job = self.based_change(over=10, drift=20, steady=8)
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        self.assert_measuring_output_folded(job, failing=['release-figure'])
+        log = self.assert_verdict_leads_the_conclude_log(job)
+        self.assertEqual(log.splitlines()[0], 'Budget check passed: none of the 3 enforced budgets fails it.')
+        flagged = [row['id'] for row in job.saved('comparison-report.json')['rows'] if row.get('flag')]
+        self.assertLessEqual({'steady-enforced', 'drift-a', 'drift-b'}, set(flagged))
+        self.assertIn(f'\n  Moved against the base by at least one SD ({len(flagged)}):\n', log)
+        self.assertFalse([line for line in job.stdout.splitlines() if line.startswith('::error')], job.stdout)
+
+    def test_an_invalid_budgets_file_says_why_no_verdict_exists(self):
+        self.repository.write('budgets.yaml', 'schema_version: 1\nbudgets: [{unknown: key}]\n')
+        job = self.base(self.repository.commit('broken file'))
+        self.assertEqual(job.exit_code, 2, job.stdout)
+        [line] = job.logs[CONCLUDE_STEP].splitlines()
+        self.assertTrue(line.startswith('No budget verdict: the report stopped: '), line)
+        self.assertIn('budgets.yaml', line)
+        self.assertIn('refused', line)
+
+    def test_tools_that_did_not_install_say_why_no_verdict_exists(self):
+        self.repository.write('budgets.yaml', budgets_yaml([('over-budget', reported(500), {})]))
+        self.host.assets = {}
+        job = self.base(self.repository.commit('catalog'))
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        [line] = job.logs[CONCLUDE_STEP].splitlines()
+        self.assertTrue(line.startswith('No budget verdict: the report tools were not installed: cannot download '), line)
+        self.assertEqual(self.executed(), [])
+
+
 NO_SAVED = 'no saved result was found on this run'
 ARTIFACTS = 'budget-check-results-*'
 SAVED_INPUTS = {'token': 'real-token', 'enforcement-exclude-labels': 'provisional', 'saved-results-artifacts': ARTIFACTS}
@@ -1829,6 +1982,59 @@ class DirectTool(Journey):
             cwd=self.repository.path, capture_output=True, text=True, check=False,
             env={**clean_environment(), 'JOURNEY_COUNTS': str(self.counts)})
 
+    def test_a_job_log_outside_actions_saves_the_verdict_or_why_none_exists(self):
+        # What a workflow command must escape: the `:` in the title property, a `%` in the message. The
+        # core refuses a budgets path holding `,` or `:`, so no file property carries one.
+        self.repository.write('budgets.yaml', budgets_yaml([
+            ('steady', reported(5), {}),
+            ('broken', ['bash', '-c', f'{COUNT} echo "100% no figure today" >&2; exit 9'], {}),
+            ('shadow', reported(500), {'labels': ['provisional']}),
+        ]))
+        _, driver = self.driver()
+        with tempfile.TemporaryDirectory() as directory:
+            out, log = Path(directory) / 'out', Path(directory) / 'log'
+            report = [str(driver), 'report', '--repo', 'owner/repo', '--out', str(out),
+                      '--enforcement-exclude-labels', 'provisional', '--job-log']
+            run = lambda *job_log: harness.bounded_run(
+                [*report, *job_log], cwd=self.repository.path, capture_output=True, text=True, check=False,
+                env={**clean_environment(), 'JOURNEY_COUNTS': str(self.counts)})
+
+            inside = run(str(out / 'log'))
+            self.assertEqual(inside.returncode, 2, inside.stderr)
+            self.assertIn('lies inside --out', inside.stderr)
+            self.assertFalse(out.exists(), 'a refused job log does no work')
+
+            # An earlier run's reason does not outlive this run's verdict.
+            log.mkdir()
+            (log / 'no-verdict.txt').write_text('an earlier run stopped\n')
+            answer = run(str(log))
+            self.assertEqual(answer.returncode, 3, answer.stderr)
+            self.assertEqual(sorted(path.name for path in log.iterdir()), ['annotations.txt', 'verdict.txt'])
+            self.assertTrue((log / 'verdict.txt').read_text().startswith(
+                'Budget check failed: 1 of 2 enforced budgets fails it.\n  broken: measurement failed: '))
+            [annotation] = (log / 'annotations.txt').read_text().splitlines()
+            self.assertTrue(annotation.startswith(
+                '::error file=budgets.yaml,title=Budget measurement failed%3A broken::broken: measurement failed: '),
+                annotation)
+            self.assertIn('100%25 no figure today', annotation)
+            self.assertNotIn('100% ', annotation)
+            self.assertEqual([line for line in answer.stderr.splitlines() if line.startswith('::')], [
+                '::group::Measuring enforced budgets (2): steady, broken', '::endgroup::',
+                '::group::Measuring report-only budgets (1): shadow', '::endgroup::'])
+            self.assertFalse([name for name in os.listdir(out) if 'verdict' in name or 'annotation' in name])
+
+            # A link from outside into --out is inside it.
+            (Path(directory) / 'linked').symlink_to(out)
+            linked = run(str(Path(directory) / 'linked' / 'log'))
+            self.assertEqual(linked.returncode, 2, linked.stderr)
+            self.assertIn('lies inside --out', linked.stderr)
+
+            self.repository.write('budgets.yaml', 'schema_version: 1\nbudgets: [{unknown: key}]\n')
+            refused = run(str(log))
+            self.assertEqual(refused.returncode, 2, refused.stderr)
+            self.assertEqual(sorted(path.name for path in log.iterdir()), ['no-verdict.txt'])
+            self.assertIn('refused', (log / 'no-verdict.txt').read_text())
+
     def test_custom_job_labels_keep_the_telemetry_readable(self):
         self.repository.write('budgets.yaml', budgets_yaml([
             ('own-seconds', OWN, {'unit': 'seconds', 'threshold': 120}),
@@ -2061,9 +2267,14 @@ class Degraded(Journey):
             self.assertEqual(phased.returncode, 0, phased.stderr)
             (out / 'report.md').unlink()
             (out / 'report.md').mkdir()
-            finish = harness.bounded_run([str(tools / 'onebudgetspec-github-action'), 'finish', '--out', directory],
-                                    cwd=self.repository.path, capture_output=True, text=True, check=False, env=clean_environment())
+            log = Path(tempfile.mkdtemp(dir=self.counts.parent))
+            finish = harness.bounded_run(
+                [str(tools / 'onebudgetspec-github-action'), 'finish', '--out', directory, '--job-log', str(log)],
+                cwd=self.repository.path, capture_output=True, text=True, check=False, env=clean_environment())
             self.assertEqual(finish.returncode, 1, 'the overrun the saved run already holds')
+            # The job log says why no verdict was printed, and the known exit still stands.
+            self.assertEqual(sorted(path.name for path in log.iterdir()), ['no-verdict.txt'])
+            self.assertIn('report.md', (log / 'no-verdict.txt').read_text())
             (out / 'budget-run.json').unlink()
             finish = harness.bounded_run([str(tools / 'onebudgetspec-github-action'), 'finish', '--out', directory],
                                     cwd=self.repository.path, capture_output=True, text=True, check=False, env=clean_environment())
