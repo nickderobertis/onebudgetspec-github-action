@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/nickderobertis/onebudgetspec-github-action/compare/v0.3.0...v0.4.0) - 2026-12-09
+
+### Added
+
+- *(report)* name each failing budget with its value and limit in the job log, on the readable core report ([#34](https://github.com/nickderobertis/onebudgetspec-github-action/pull/34))
+
 ## [0.3.0](https://github.com/nickderobertis/onebudgetspec-github-action/compare/v0.2.0...v0.3.0) - 2026-11-08
 
 ### Added
