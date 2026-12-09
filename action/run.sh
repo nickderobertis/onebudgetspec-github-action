@@ -86,6 +86,7 @@ finish() {
 # enforced budget failing the check. Without one, why none exists.
 verdict() {
   if [ -f "$state/verdict.txt" ]; then
+    # llmlint: ignore[tool_output_is_signal] this output is the step's answer on every run: the action's contract prints the verdict a passing check reaches too, so a reader of a green job sees it passed and what it flagged.
     cat "$state/verdict.txt"
     [ ! -f "$state/annotations.txt" ] || cat "$state/annotations.txt"
   elif [ -f "$state/install-failed" ]; then

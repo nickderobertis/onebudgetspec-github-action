@@ -34,13 +34,13 @@ fn action_journeys() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_saved_markdown_is_the_core_render(rendered.path());
+    assert_saved_renders_are_the_core_renders(rendered.path());
 }
 
 /// Each job's saved `report.md` is, byte for byte, the released core's render of the
 /// `comparison-report.json` saved beside it: nothing rewrites the Markdown afterwards. Where a
 /// job's conclude step printed a verdict, its `verdict.txt` is likewise the core's text render.
-fn assert_saved_markdown_is_the_core_render(rendered: &std::path::Path) {
+fn assert_saved_renders_are_the_core_renders(rendered: &std::path::Path) {
     let mut jobs = 0;
     let mut verdicts = 0;
     for pair in std::fs::read_dir(rendered).expect("the saved reports' directory") {

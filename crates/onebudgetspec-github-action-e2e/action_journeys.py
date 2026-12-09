@@ -1977,6 +1977,49 @@ class DirectTool(Journey):
             cwd=self.repository.path, capture_output=True, text=True, check=False,
             env={**clean_environment(), 'JOURNEY_COUNTS': str(self.counts)})
 
+    def test_a_job_log_outside_actions_saves_the_verdict_or_why_none_exists(self):
+        self.repository.write('budgets.yaml', budgets_yaml([
+            ('steady', reported(5), {}),
+            ('broken', ['bash', '-c', f'{COUNT} echo "no figure today" >&2; exit 9'], {}),
+            ('shadow', reported(500), {'labels': ['provisional']}),
+        ]))
+        _, driver = self.driver()
+        with tempfile.TemporaryDirectory() as directory:
+            out, log = Path(directory) / 'out', Path(directory) / 'log'
+            report = [str(driver), 'report', '--repo', 'owner/repo', '--out', str(out),
+                      '--enforcement-exclude-labels', 'provisional', '--job-log']
+            run = lambda *job_log: harness.bounded_run(
+                [*report, *job_log], cwd=self.repository.path, capture_output=True, text=True, check=False,
+                env={**clean_environment(), 'JOURNEY_COUNTS': str(self.counts)})
+
+            inside = run(str(out / 'log'))
+            self.assertEqual(inside.returncode, 2, inside.stderr)
+            self.assertIn('lies inside --out', inside.stderr)
+            self.assertFalse(out.exists(), 'a refused job log does no work')
+
+            # An earlier run's reason does not outlive this run's verdict.
+            log.mkdir()
+            (log / 'no-verdict.txt').write_text('an earlier run stopped\n')
+            answer = run(str(log))
+            self.assertEqual(answer.returncode, 3, answer.stderr)
+            self.assertEqual(sorted(path.name for path in log.iterdir()), ['annotations.txt', 'verdict.txt'])
+            self.assertTrue((log / 'verdict.txt').read_text().startswith(
+                'Budget check failed: 1 of 2 enforced budgets fails it.\n  broken: measurement failed: '))
+            [annotation] = (log / 'annotations.txt').read_text().splitlines()
+            self.assertTrue(annotation.startswith(
+                '::error file=budgets.yaml,title=Budget measurement failed%3A broken::broken: measurement failed: '), annotation)
+            self.assertIn('no figure today', annotation)
+            self.assertEqual([line for line in answer.stderr.splitlines() if line.startswith('::')], [
+                '::group::Measuring enforced budgets (2): steady, broken', '::endgroup::',
+                '::group::Measuring report-only budgets (1): shadow', '::endgroup::'])
+            self.assertFalse([name for name in os.listdir(out) if 'verdict' in name or 'annotation' in name])
+
+            self.repository.write('budgets.yaml', 'schema_version: 1\nbudgets: [{unknown: key}]\n')
+            refused = run(str(log))
+            self.assertEqual(refused.returncode, 2, refused.stderr)
+            self.assertEqual(sorted(path.name for path in log.iterdir()), ['no-verdict.txt'])
+            self.assertIn('refused', (log / 'no-verdict.txt').read_text())
+
     def test_custom_job_labels_keep_the_telemetry_readable(self):
         self.repository.write('budgets.yaml', budgets_yaml([
             ('own-seconds', OWN, {'unit': 'seconds', 'threshold': 120}),
@@ -2209,9 +2252,14 @@ class Degraded(Journey):
             self.assertEqual(phased.returncode, 0, phased.stderr)
             (out / 'report.md').unlink()
             (out / 'report.md').mkdir()
-            finish = harness.bounded_run([str(tools / 'onebudgetspec-github-action'), 'finish', '--out', directory],
-                                    cwd=self.repository.path, capture_output=True, text=True, check=False, env=clean_environment())
+            log = Path(tempfile.mkdtemp(dir=self.counts.parent))
+            finish = harness.bounded_run(
+                [str(tools / 'onebudgetspec-github-action'), 'finish', '--out', directory, '--job-log', str(log)],
+                cwd=self.repository.path, capture_output=True, text=True, check=False, env=clean_environment())
             self.assertEqual(finish.returncode, 1, 'the overrun the saved run already holds')
+            # The job log says why no verdict was printed, and the known exit still stands.
+            self.assertEqual(sorted(path.name for path in log.iterdir()), ['no-verdict.txt'])
+            self.assertIn('report.md', (log / 'no-verdict.txt').read_text())
             (out / 'budget-run.json').unlink()
             finish = harness.bounded_run([str(tools / 'onebudgetspec-github-action'), 'finish', '--out', directory],
                                     cwd=self.repository.path, capture_output=True, text=True, check=False, env=clean_environment())
