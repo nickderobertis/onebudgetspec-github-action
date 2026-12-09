@@ -1,7 +1,8 @@
 //! `--job-log`: what a GitHub Actions job log shows of a run. The core's measuring output goes
 //! inside collapsed groups, and the verdict is saved for the step that concludes the job: the
 //! core's text report, then one error annotation per enforced budget failing the check. When
-//! no verdict exists, the reason does instead. The directory lies outside `--out`, so no
+//! no verdict exists, the reason does instead, and an enforced check that could not run at all
+//! also gets its one annotation. The directory lies outside `--out`, so no
 //! uploaded artifact changes.
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,8 @@ pub mod file {
     pub const ANNOTATIONS: &str = "annotations.txt";
     /// Why no verdict exists: the failure that stopped the run.
     pub const NO_VERDICT: &str = "no-verdict.txt";
+    /// Why no verdict exists: the enforced check could not run, with the exit it recorded.
+    pub const UNCHECKED: &str = "unchecked.txt";
 }
 
 /// A validated job-log directory.
@@ -46,7 +49,12 @@ impl JobLog {
                 directory.display()
             ))
         })?;
-        for name in [file::VERDICT, file::ANNOTATIONS, file::NO_VERDICT] {
+        for name in [
+            file::VERDICT,
+            file::ANNOTATIONS,
+            file::NO_VERDICT,
+            file::UNCHECKED,
+        ] {
             match std::fs::remove_file(directory.join(name)) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(Failure::output(format!(
@@ -74,6 +82,28 @@ impl JobLog {
         state::write_bytes(
             &self.directory.join(file::ANNOTATIONS),
             annotations.as_bytes(),
+        )
+    }
+
+    /// Save why this run has no verdict when its enforced check could not run at all: the exit
+    /// and reason recorded for it, and the one annotation naming that cause. The core's text
+    /// would call the check passed, as no enforced row has a result, so it is not saved.
+    pub fn save_unchecked(&self, code: i32, reason: &str) -> Result<(), Failure> {
+        let cause = format!("exit {code}: {}", one_line(reason));
+        state::write_bytes(
+            &self.directory.join(file::UNCHECKED),
+            format!("{cause}\n").as_bytes(),
+        )?;
+        state::write_bytes(
+            &self.directory.join(file::ANNOTATIONS),
+            format!(
+                "::error title={}::{}\n",
+                escape_property("Budget check could not run"),
+                escape_data(&format!(
+                    "no budget verdict: the enforced budgets' check could not run, {cause}"
+                ))
+            )
+            .as_bytes(),
         )
     }
 
