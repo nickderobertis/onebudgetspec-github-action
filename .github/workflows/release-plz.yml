@@ -19,6 +19,8 @@ jobs:
       group: release-plz-release
       cancel-in-progress: false
     steps:
+      # First, so that it records every later gh call the job spends the account's quota on.
+      - uses: nickderobertis/onevcs/actions/github-usage@v0.76.1
       - name: Require the release secret
         env:
           RELEASE_PLZ_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
@@ -63,6 +65,8 @@ jobs:
       group: release-plz-pr
       cancel-in-progress: true
     steps:
+      # First, so that it records every later gh call the job spends the account's quota on.
+      - uses: nickderobertis/onevcs/actions/github-usage@v0.76.1
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
