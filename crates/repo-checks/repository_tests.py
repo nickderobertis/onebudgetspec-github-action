@@ -207,6 +207,63 @@ class Repository(unittest.TestCase):
             self.assertIn('unknown', unknown.stderr)
 
 
+# Where the action's own code lives: the driver's sources and the scripts action.yml runs.
+ACTION_SOURCES = ('crates/onebudgetspec-github-action/src', 'action')
+# The one source allowed to start `gh`: the request counter, which forwards what onevcs and budget
+# commands send and starts no request of its own.
+FORWARDER = 'proxy.rs'
+# A process started as git or gh, in any language the action is written in, or GitHub's API named.
+HOST_CALLS = [
+    re.compile(r'Command::new\(\s*"(?:git|gh)"'),
+    re.compile(r"""\[\s*['"](?:git|gh)['"]"""),
+    re.compile(r'(?:^|[;&|(`]|\$\()\s*(?:git|gh)\s', re.M),
+    re.compile(r'api\.github\.com'),
+]
+
+
+def host_calls(root):
+    """Every line of the action's own sources under `root` that starts git or gh or names GitHub's
+    API address, as `path:line: text`, the request counter excepted by name."""
+    found = []
+    for base in ACTION_SOURCES:
+        for path in sorted((root / base).rglob('*')):
+            if not path.is_file() or path.name == FORWARDER or path.suffix not in ('.rs', '.sh', '.py'):
+                continue
+            for number, line in enumerate(path.read_text().splitlines(), start=1):
+                # A comment names these freely; an address's own `//` is not one.
+                code = re.sub(r'(?:^|\s)//.*' if path.suffix == '.rs' else r'(?:^|\s)#.*', '', line)
+                if any(pattern.search(code) for pattern in HOST_CALLS):
+                    found.append(f'{path.relative_to(root)}:{number}: {line.strip()}')
+    return found
+
+
+class HostBoundary(unittest.TestCase):
+    """The action reaches version control and GitHub only through onevcs."""
+
+    def test_no_action_source_starts_git_or_gh_or_names_the_api(self):
+        self.assertEqual(host_calls(ROOT), [], 'reach the checkout and GitHub through onevcs instead')
+
+    def test_a_planted_call_fails_the_scan(self):
+        planted = {
+            'crates/onebudgetspec-github-action/src/planted.rs': 'fn f() { std::process::Command::new("git"); }\n',
+            'action/planted.sh': 'head="$(git rev-parse HEAD)"\n',
+            'action/planted.py': "subprocess.run(['gh', 'api', 'user'])\n",
+            'crates/onebudgetspec-github-action/src/named.rs': 'const URL: &str = "https://api.github.com/user";\n',
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            copy = Path(temp)
+            for base in ACTION_SOURCES:
+                shutil.copytree(ROOT / base, copy / base)
+            self.assertEqual(host_calls(copy), [], 'the control: the copy scans clean')
+            for relative, text in planted.items():
+                (copy / relative).write_text(text)
+            found = {line.split(':', 1)[0] for line in host_calls(copy)}
+            self.assertEqual(found, set(planted))
+            # The counter's forwarding is excepted by name, and only that file is.
+            (copy / 'crates/onebudgetspec-github-action/src' / FORWARDER).write_text('Command::new("gh");\n')
+            self.assertEqual({line.split(':', 1)[0] for line in host_calls(copy)}, set(planted))
+
+
 class SessionBus(unittest.TestCase):
     """`onevcs register` reaches the real `gh` with no token, which must not autolaunch a session bus."""
 

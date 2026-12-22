@@ -8,8 +8,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use onebudgetspec_core::comparison::ComparisonReport;
+use onebudgetspec_core::measured::{self, MeasuredComparison};
 use onebudgetspec_core::text::{against_limit, one_line};
-use onebudgetspec_core::{CheckResult, Verdict, render_text};
+use onebudgetspec_core::{CheckResult, Verdict};
 
 use crate::catalog;
 use crate::state::{self, Failure};
@@ -24,6 +25,9 @@ pub mod file {
     pub const NO_VERDICT: &str = "no-verdict.txt";
     /// Why no verdict exists: the enforced check could not run, with the exit it recorded.
     pub const UNCHECKED: &str = "unchecked.txt";
+    /// The lines the job log shows after the verdict: the settings in force, what the compact
+    /// history left out, and why a collect-only job fails on no budget.
+    pub const NOTES: &str = "notes.txt";
 }
 
 /// A validated job-log directory.
@@ -54,6 +58,7 @@ impl JobLog {
             file::ANNOTATIONS,
             file::NO_VERDICT,
             file::UNCHECKED,
+            file::NOTES,
         ] {
             match std::fs::remove_file(directory.join(name)) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -70,14 +75,14 @@ impl JobLog {
         })
     }
 
-    /// Save `report`'s verdict: the core's text, and an annotation per failing enforced budget.
-    pub fn save_verdict(&self, report: &ComparisonReport) -> Result<(), Failure> {
-        let annotations: String = failing_enforced(report)
+    /// Save `compared`'s verdict: the core's text, and an annotation per failing enforced budget.
+    pub fn save_verdict(&self, compared: &MeasuredComparison) -> Result<(), Failure> {
+        let annotations: String = failing_enforced(&compared.report)
             .map(|result| annotation(result) + "\n")
             .collect();
         state::write_bytes(
             &self.directory.join(file::VERDICT),
-            render_text(report).as_bytes(),
+            measured::render_text(compared).as_bytes(),
         )?;
         state::write_bytes(
             &self.directory.join(file::ANNOTATIONS),
@@ -105,6 +110,12 @@ impl JobLog {
             )
             .as_bytes(),
         )
+    }
+
+    /// Save the lines shown after the verdict, one apiece; none removes any.
+    pub fn save_notes(&self, notes: &[String]) -> Result<(), Failure> {
+        let text: String = notes.iter().map(|note| one_line(note) + "\n").collect();
+        state::write_bytes(&self.directory.join(file::NOTES), text.as_bytes())
     }
 
     /// Save why this run has no verdict. Best effort: the failure itself is still reported.

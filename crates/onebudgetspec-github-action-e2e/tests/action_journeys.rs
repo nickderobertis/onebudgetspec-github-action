@@ -3,8 +3,7 @@
 #![cfg(unix)]
 mod support;
 
-use onebudgetspec_core::comparison::ComparisonReport;
-use onebudgetspec_core::{render_markdown, render_text};
+use onebudgetspec_core::measured::{MeasuredComparison, render_markdown, render_text};
 
 #[test]
 fn action_journeys() {
@@ -46,7 +45,7 @@ fn assert_saved_renders_are_the_core_renders(rendered: &std::path::Path) {
     for pair in std::fs::read_dir(rendered).expect("the saved reports' directory") {
         let pair = pair.expect("a saved report's directory").path();
         let saved = std::fs::read(pair.join("comparison-report.json")).expect("the saved report");
-        let report: ComparisonReport =
+        let report: MeasuredComparison =
             serde_json::from_slice(&saved).expect("the saved report reads as the core's type");
         let markdown = std::fs::read_to_string(pair.join("report.md")).expect("the saved Markdown");
         assert_eq!(render_markdown(&report), markdown, "{}", pair.display());

@@ -349,6 +349,10 @@ class Host:
         pulls = re.fullmatch(r'/repos/owner/repo/commits/([^/]+)/pulls', clean)
         if pulls:
             return self.reply(handler, 200, json.dumps(self.pulls.get(pulls[1], [])).encode())
+        if clean == '/repos/owner/repo/actions/runs':
+            return self.reply(handler, 200, json.dumps({'workflow_runs': self.runs_at(path)}).encode())
+        if clean == '/repos/owner/repo/actions/artifacts':
+            return self.reply(handler, 200, json.dumps({'artifacts': self.named_artifacts(path)}).encode())
         if '/actions/workflows/' in clean:
             return self.reply(handler, 200, json.dumps({'workflow_runs': self.listed_runs(path)}).encode())
         listed = re.fullmatch(r'/repos/owner/repo/actions/runs/(\d+)/artifacts', clean)
@@ -379,27 +383,63 @@ class Host:
         """A workflow's runs as GitHub filters them: `event`, `head_sha`, then newest first, a page."""
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
         runs = [run for run in self.runs
-                if all(run[key] == query[key][0] for key in ('event', 'head_sha') if key in query)]
+                if all(run[key] == query[key][0] for key in ('event', 'head_sha', 'status') if key in query)]
         if 'head_sha' not in query:
             return runs
         runs.sort(key=lambda run: run['created_at'], reverse=True)
         return runs[:int(query.get('per_page', ['30'])[0])]
 
+    def runs_at(self, path):
+        """Every run at one commit, as `actions/runs?head_sha=` answers: newest first, of one event when
+        `event` names it."""
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        with self.lock:
+            runs = [run for run in self.runs
+                    if all(run[key] == query[key][0] for key in ('event', 'head_sha') if key in query)]
+        return sorted(runs, key=lambda run: run['created_at'], reverse=True)
+
+    def named_artifacts(self, path):
+        """Every artifact of one name across the repository's runs, newest first, each with its run, as
+        `actions/artifacts?name=` answers. An artifact whose run the double never recorded is left out,
+        as GitHub never lists one without its run."""
+        name = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get('name', [None])[0]
+        listed = []
+        with self.lock:
+            runs = {str(run['id']): run for run in self.runs}
+            for run_id, artifacts in self.artifacts.items():
+                run = runs.get(run_id)
+                if run is None:
+                    continue
+                for item in artifacts:
+                    if name is not None and item['name'] != name:
+                        continue
+                    listed.append({
+                        'id': item['id'], 'name': item['name'], 'size_in_bytes': item['size_in_bytes'],
+                        'expired': item['expired'], 'created_at': item['created_at'],
+                        'expires_at': '2027-02-01T00:00:00Z',
+                        'workflow_run': {'id': run['id'], 'repository_id': 1,
+                                         'head_repository_id': 2 if run.get('fork') else 1,
+                                         'head_branch': run['head_branch'], 'head_sha': run['head_sha']}})
+        return sorted(listed, key=lambda item: item['id'], reverse=True)
+
     def merge_pull_request(self, merge_commit, head, number=1):
         """What `commits/SHA/pulls` answers for the merge commit of a merged pull request."""
-        self.pulls[merge_commit] = [{'number': number, 'state': 'closed', 'merged_at': '2026-11-01T00:00:00Z',
-                                     'merge_commit_sha': merge_commit, 'head': {'sha': head}}]
+        self.pulls[merge_commit] = [{'number': number, 'title': f'change {number}', 'state': 'closed',
+                                     'base': {'ref': 'main'}, 'created_at': '2026-11-01T00:00:00Z',
+                                     'merged_at': '2026-11-01T00:00:00Z', 'merge_commit_sha': merge_commit,
+                                     'head': {'sha': head}}]
 
     def actions_bot(self):
         """Answer as GitHub does for the Actions token: one account, spelled two ways."""
         self.viewer_login = 'github-actions[bot]'
         self.comment_author = {'__typename': 'Bot', 'login': 'github-actions'}
 
-    def add_run(self, run_id, head, attempt=1, minute=0, branch='main', event='push', workflow=WORKFLOW, status='completed'):
+    def add_run(self, run_id, head, attempt=1, minute=0, branch='main', event='push', workflow=WORKFLOW, status='completed',
+                fork=False):
         with self.lock:
             self.runs = [run for run in self.runs if run['id'] != run_id]
             self.runs.append({
-                'id': run_id, 'head_sha': head, 'run_attempt': attempt, 'workflow_id': workflow,
+                'id': run_id, 'head_sha': head, 'run_attempt': attempt, 'workflow_id': workflow, 'fork': fork,
                 'name': 'budgets', 'event': event, 'head_branch': branch, 'status': status,
                 'conclusion': 'success', 'run_started_at': None,
                 'created_at': '2026-11-01T%02d:%02d:00Z' % (minute // 60, minute % 60),
@@ -634,7 +674,18 @@ class Job:
         document = yaml.safe_load((self.action_path / 'action.yml').read_text())
         return document, {name: str(spec.get('default', '')) for name, spec in document['inputs'].items()}
 
+    def register_run(self, status):
+        """Record this run as GitHub does: from when it starts, on its head branch, its head another
+        repository's for a fork."""
+        pull = self.github['event'].get('pull_request')
+        fork = bool(pull) and pull['head']['repo']['full_name'] != REPOSITORY
+        branch = 'feature' if pull else self.github['ref_name']
+        self.host.add_run(self.run_id, self.sha, self.attempt, minute=self.run_id, event=self.event_name,
+                          branch=branch, fork=fork, status=status)
+
     def run(self):
+        if self.register:
+            self.register_run('in_progress')
         if self.before_run:
             self.before_run(self)
         document, inputs = self._defaults()
@@ -665,7 +716,7 @@ class Job:
         if self.exit_code is None:
             self.exit_code = 1 if failed else 0
         if self.register:
-            self.host.add_run(self.run_id, self.sha, self.attempt, minute=self.run_id, event=self.event_name)
+            self.register_run('completed')
         return self
 
     def _artifact_action(self, step, expression, output_file):

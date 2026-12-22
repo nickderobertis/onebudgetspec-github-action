@@ -64,6 +64,14 @@ pub struct ReportArgs {
     /// Name of the artifact holding the results and the rolling history.
     #[arg(long, default_value = "budget-results")]
     pub artifact_name: String,
+    /// Name of the artifact a base push saves the compact history, budget-history.json, in.
+    #[arg(long, default_value = "budget-history")]
+    pub history_artifact_name: String,
+    /// Run no budget command and fail on no budget: every row is what other jobs of this run
+    /// saved, or on a base push the merged pull request's figures; a budget nobody measured is
+    /// named as such and no result is saved for it.
+    #[arg(long, default_value = "false", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set)]
+    pub collect_only: bool,
     /// Labels whose budgets are report-only: run and shown, never failing this command.
     #[arg(long, default_value = "")]
     pub enforcement_exclude_labels: String,
@@ -112,6 +120,10 @@ pub struct ReportArgs {
     /// Directory receiving every result file.
     #[arg(long)]
     pub out: PathBuf,
+    /// A directory outside --out receiving a base push's compact history, budget-history.json,
+    /// for its own artifact. Without one, no compact history is saved.
+    #[arg(long)]
+    pub history_out: Option<PathBuf>,
     /// The change request to deliver to, in pull-request mode.
     #[arg(long, default_value = "")]
     pub change_url: String,

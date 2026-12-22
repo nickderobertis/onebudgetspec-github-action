@@ -5,6 +5,7 @@ set -uo pipefail
 step="$1"
 state="$RUNNER_TEMP/onebudgetspec-action"
 out="$RUNNER_TEMP/onebudgetspec-report"
+history_out="$RUNNER_TEMP/onebudgetspec-history"
 driver="$state/tools/onebudgetspec-github-action"
 exit_file="$state/exit"
 
@@ -14,7 +15,7 @@ summarize() {
 
 report() {
   mkdir -p "$out"
-  printf 'out=%s\nmain-artifact=%s\n' "$out" "$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
+  printf 'out=%s\nmain-artifact=%s\nhistory-out=%s\n' "$out" "$ARTIFACT_NAME" "$history_out" >> "$GITHUB_OUTPUT"
   if [ -f "$state/install-failed" ]; then
     printf '## Budget report\n\nNo budget ran: %s\n' "$(cat "$state/install-failed")" > "$out/report.md"
     return 0
@@ -53,6 +54,8 @@ report() {
     --budget-files "$BUDGET_FILES" \
     --labels "$LABELS" \
     --artifact-name "$ARTIFACT_NAME" \
+    --history-artifact-name "$HISTORY_ARTIFACT_NAME" \
+    --collect-only "$COLLECT_ONLY" \
     --enforcement-exclude-labels "$ENFORCEMENT_EXCLUDE_LABELS" \
     --saved-results-artifacts "$saved_pattern" \
     --saved-results-dir "$RUNNER_TEMP/onebudgetspec-saved-results" \
@@ -61,7 +64,7 @@ report() {
     --repo "$REPOSITORY" --head-sha "$HEAD_SHA" --base-ref "$base_ref" --base-sha "$BASE_SHA" \
     --run-id "$RUN_ID" --run-url "$SERVER_URL/$REPOSITORY/actions/runs/$RUN_ID" --attempt "$RUN_ATTEMPT" \
     --mode "$mode" --read-only-reason "$read_only_reason" --change-url "$change_url" \
-    --out "$out" --phased --job-log "$state" \
+    --out "$out" --history-out "$history_out" --phased --job-log "$state" \
     --started-at "$(cat "$state/started-at")" \
     --install-seconds "$(cat "$state/install-seconds")" \
     >> "$GITHUB_OUTPUT" || code=$?
@@ -91,6 +94,8 @@ verdict() {
     cat "$state/verdict.txt"
     # llmlint: ignore[tool_output_is_signal] each annotation names a failing budget with its value against its limit, which is the next action's subject; the remedy, lowering the figure or deliberately changing the limit, is the repository's decision and not one this action can name.
     [ ! -f "$state/annotations.txt" ] || cat "$state/annotations.txt"
+    # llmlint: ignore[tool_output_is_signal] these lines belong to the verdict above: the settings it was judged by, what the saved history left out for size, and why a collect-only job fails on no budget.
+    [ ! -f "$state/notes.txt" ] || cat "$state/notes.txt"
   elif [ -f "$state/unchecked.txt" ]; then
     printf 'No budget verdict: the enforced budgets'"'"' check could not run: %s. Fix what it names and re-run the job.\n' "$(cat "$state/unchecked.txt")"
     # llmlint: ignore[tool_output_is_signal] the one annotation names why the job failed with no verdict, on the checks page where a reader looks first; its remedy is the reason it carries.

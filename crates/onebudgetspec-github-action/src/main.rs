@@ -3,13 +3,18 @@
 //! Everything it learns arrives as an argument, so no Actions variable is ever read; the
 //! action's `action.yml` is what maps the workflow context onto these flags.
 mod catalog;
+mod checkout;
 mod cli;
 mod finish;
+mod history;
+mod host;
 mod job_log;
 mod merged;
 mod proxy;
 mod report;
+mod rows;
 mod saved;
+mod settings;
 mod state;
 mod telemetry;
 mod tools;
@@ -24,6 +29,12 @@ use cli::{Cli, Command};
 fn main() -> ExitCode {
     if proxy::invoked_as_gh() {
         return proxy::run();
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|verb| verb == host::VERB)
+    {
+        return host::answer();
     }
     if help_or_version_with_more() {
         let refused = writeln!(

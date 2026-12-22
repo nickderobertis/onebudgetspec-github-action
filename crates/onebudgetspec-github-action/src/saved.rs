@@ -1,29 +1,35 @@
 //! Results this workflow run's test jobs saved with `check --save-results`, and how a catalog
 //! budget takes one: its verdict stands, and its command does not run.
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use chrono::{DateTime, Utc};
 use onebudgetspec_core::comparison::{BudgetRun, ResultNote, validate_run};
+use onebudgetspec_core::measured::{Extras, MeasuredReport};
 use onebudgetspec_core::{CheckReport, CheckResult, ListedBudget};
 
 /// A budget nothing settled, when saved results were asked for. The job cannot tell a budget this
 /// change did not reach from a result that was lost, so this names no cause.
 pub const NO_SAVED_RESULT: &str = "no saved result was found on this run";
 
-/// Every result in the `*.json` files under `directory`, however many artifacts they came from.
-/// A directory that is not there is no artifact having arrived; a file that is no `CheckReport`
-/// is a diagnostic.
-pub fn read(directory: &Path, diagnostics: &mut Vec<String>) -> Vec<CheckResult> {
+/// Every result in the `*.json` files under `directory`, however many artifacts they came from,
+/// each with what it carries beyond today's result: its samples, measured time and link. A
+/// directory that is not there is no artifact having arrived; a file that is no check report is
+/// a diagnostic.
+pub fn read(directory: &Path, diagnostics: &mut Vec<String>) -> Vec<(CheckResult, Option<Extras>)> {
     let mut results = Vec::new();
     for path in json_files(directory) {
         let parsed = std::fs::read(&path)
             .map_err(|error| error.to_string())
             .and_then(|bytes| {
-                serde_json::from_slice::<CheckReport>(&bytes).map_err(|error| error.to_string())
+                serde_json::from_slice::<MeasuredReport>(&bytes).map_err(|error| error.to_string())
             });
         match parsed {
-            Ok(report) => results.extend(report.results),
+            Ok(report) => {
+                for result in &report.report.results {
+                    let extras = report.extras(&result.file, &result.id).cloned();
+                    results.push((result.clone(), extras));
+                }
+            }
             Err(reason) => diagnostics.push(format!(
                 "saved results file {} ignored: {reason}",
                 path.display()
@@ -92,22 +98,6 @@ pub fn adopted(result: &CheckResult, budget: &ListedBudget) -> Result<CheckResul
     };
     validate_run(&run)?;
     Ok(adopted)
-}
-
-/// When `sha` was committed, from local git. Its author date and the merge commit a pull request
-/// job checks out both say nothing about when that head appeared.
-pub fn committer_date(sha: &str) -> Result<DateTime<Utc>, String> {
-    let output = Command::new("git")
-        .args(["log", "-1", "--format=%cI", sha, "--"])
-        .output()
-        .map_err(|error| format!("cannot run git: {error}"))?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    DateTime::parse_from_rfc3339(text.trim())
-        .map(|date| date.with_timezone(&Utc))
-        .map_err(|error| format!("unreadable committer date {}: {error}", text.trim()))
 }
 
 /// The note on a result measured before its pull request's head existed: a build cache replayed
