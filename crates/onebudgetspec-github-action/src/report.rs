@@ -21,7 +21,7 @@ use crate::cli::{Mode, ReportArgs, ReproduceArgs};
 use crate::finish;
 use crate::history::{self, Prior};
 use crate::host::Reader;
-use crate::job_log::JobLog;
+use crate::job_log::{self, JobLog};
 use crate::merged::{self, Listing};
 use crate::proxy::{self, Wiring};
 use crate::rows::{self, Asked, SavedResults, Taken};
@@ -109,6 +109,13 @@ impl<'a> Config<'a> {
         }
         if args.history_artifact_name.trim().is_empty() {
             return Err(invalid("--history-artifact-name must not be blank"));
+        }
+        if let Some(history_out) = &args.history_out
+            && job_log::resolved(history_out)?.starts_with(job_log::resolved(&args.out)?)
+        {
+            return Err(invalid(
+                "--history-out lies inside --out, whose files are uploaded as the results; choose a directory outside it",
+            ));
         }
         if args.history_artifact_name == args.artifact_name {
             return Err(invalid(

@@ -129,7 +129,7 @@ impl JobLog {
 
 /// `path` absolute with every symlink of its existing part resolved, so a link cannot carry a
 /// directory into `--out` unseen. Neither directory need exist yet, and nothing is created.
-fn resolved(path: &Path) -> Result<PathBuf, Failure> {
+pub fn resolved(path: &Path) -> Result<PathBuf, Failure> {
     let cannot = |error: std::io::Error| {
         Failure::invalid(format!("cannot resolve {}: {error}", path.display()))
     };

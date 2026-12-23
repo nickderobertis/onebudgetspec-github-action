@@ -810,6 +810,7 @@ class Direct(History):
         self.assertEqual(answer.returncode, 1)
         self.assertIn('choose a writable --history-out', answer.stderr)
         for arguments, said in ((['--history-artifact-name', 'budget-results'], 'must differ from --artifact-name'),
+                                (['--history-out', str(self.home / 'o2' / 'inside')], '--history-out lies inside --out'),
                                 (['--history-artifact-name', ' '], '--history-artifact-name must not be blank'),
                                 (['--collect-only', 'perhaps'], 'unsupported arguments')):
             answer = self.report(tools, '--out', str(self.home / 'o2'), *arguments)
