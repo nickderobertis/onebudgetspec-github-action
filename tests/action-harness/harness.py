@@ -685,11 +685,12 @@ class Job:
 
     def __init__(self, host, repository, event_name, sha, event=None, inputs=None, run_id=1, attempt=1,
                  ref_name='main', ref_type='branch', base_ref='', environment=None, register=True, action_path=None,
-                 before_run=None):
+                 before_run=None, workflow=WORKFLOW):
         self.host, self.repository = host, repository
         self.event_name, self.sha = event_name, sha
         self.run_id, self.attempt = run_id, attempt
         self.register = register
+        self.workflow = workflow
         self.inputs = inputs or {}
         self.environment = environment or {}
         self.temporary = tempfile.TemporaryDirectory()
@@ -728,7 +729,7 @@ class Job:
         fork = bool(pull) and pull['head']['repo']['full_name'] != REPOSITORY
         branch = 'feature' if pull else self.github['ref_name']
         self.host.add_run(self.run_id, self.sha, self.attempt, minute=self.run_id, event=self.event_name,
-                          branch=branch, fork=fork, status=status)
+                          branch=branch, fork=fork, status=status, workflow=self.workflow)
 
     def run(self):
         if self.register:
