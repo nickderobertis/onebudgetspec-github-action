@@ -817,7 +817,8 @@ class JobLog(Journey):
             pair.mkdir()
             for name in ('comparison-report.json', 'report.md'):
                 shutil.copy2(job.out / name, pair / name)
-            (pair / 'verdict.txt').write_text(printed)
+            # The verdict as the log printed it, before the notes on the settings that follow it.
+            (pair / 'verdict.txt').write_text(printed.removesuffix(notes))
         return log
 
     def test_a_failing_budget_leads_the_conclude_log_and_is_its_one_annotation(self):
