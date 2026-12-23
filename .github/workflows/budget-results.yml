@@ -1,0 +1,36 @@
+# The base history: every push to main collects the merged pull request's budget figures, alone in
+# this workflow because ci.yml cancels a push's run when the next push arrives. Each push's commit
+# is its own concurrency group, at the workflow and at the job, so no later push cancels or replaces it.
+name: budget-results
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: budget-results-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  budget-results:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    concurrency:
+      group: budget-report-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      # Full history: onevcs proves each saved base commit's ancestry from the checkout.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: nickderobertis/onebudgetspec-github-action@v0.5.0
+        with:
+          token: ${{ github.token }}
+          collect-only: true
+          saved-results-artifacts: budget-check-results-*

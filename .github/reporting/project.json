@@ -22,7 +22,7 @@
     "budgets": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "PATH=\"$PWD/target/debug:$PWD/node_modules/.bin:$PATH\" onebudgetspec check .github/reporting/budgets.yaml"
+        "command": "PATH=\"$PWD/target/debug:$PWD/node_modules/.bin:$PATH\" onebudgetspec check .github/reporting/budgets.yaml --save-results budget-reports/report-job.json"
       },
       "dependsOn": [
         "test"
