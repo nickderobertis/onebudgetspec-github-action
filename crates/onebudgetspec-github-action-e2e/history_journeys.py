@@ -659,6 +659,13 @@ READER_LIMIT = 64_000_000
 # One step of a job over thousands of budgets: onebudgetspec reads, judges and packs a history of
 # millions of results, which takes minutes in the instrumented build the merge path measures.
 SCALE_SECONDS = 1800
+# What each budget of the scale journeys declares, as a real catalog's do: a description saying what
+# it measures and the command a test job runs, which the runner here does not have.
+DECLARED = {
+    'description': 'Gzipped bytes of one route\'s JavaScript bundle, as the production build emits it for the '
+                   'route this budget names; a test job measures it after the build and saves its report.',
+    'command': ['tool-a-test-job-has', 'measure-route-bundle', '--gzip', '--from', 'dist/routes'],
+}
 # The phrase for each kind of thing a compact file counts in `dropped`, as `pack_append` says it.
 LEFT_OUT = {
     'links': r'the links of (\d+) results? in the oldest runs',
@@ -674,15 +681,19 @@ class Scale(History):
     def scaled(self, budgets, link_bytes=0):
         """`budgets` budgets only a test job's tool can measure, 199 base commits, and the compact
         file a base branch of that size saved at the last of them, its runs measuring every budget."""
-        self.repository.write('budgets.yaml', budgets_yaml([
-            (f'budget-{index:05}', ['tool-a-test-job-has'], {'threshold': 1000}) for index in range(budgets)]))
+        catalog = yaml.safe_load(budgets_yaml([
+            # Each its own list: one shared would be written as an alias, which onebudgetspec refuses.
+            (f'budget-{index:05}', list(DECLARED['command']), {'threshold': 1000}) for index in range(budgets)]))
+        for budget in catalog['budgets']:
+            budget['description'] = DECLARED['description']
+        self.repository.write('budgets.yaml', yaml.safe_dump(catalog))
         for index in range(199):
             self.repository.commit(f'base {index}')
         log = self.repository.git('log', '--first-parent', '--reverse', '--format=%H%x1f%s%x1f%an%x1f%cI', 'main')
         commits = [dict(zip(('sha', 'summary', 'author', 'committed_at'), line.split('\x1f'))) for line in log.splitlines()]
         previous = self.home / 'previous.json'
         request = {'repository': harness.REPOSITORY, 'base_ref': 'main', 'budgets': budgets, 'link_bytes': link_bytes,
-                   'last_run': 1399, 'output': str(previous), 'commits': commits}
+                   'last_run': 1399, 'output': str(previous), 'commits': commits, **DECLARED}
         writer = os.environ["JOURNEY_PACK"]
         written = subprocess.run([writer], input=json.dumps(request), capture_output=True, text=True, timeout=900, check=False)
         self.assertEqual(written.returncode, 0, written.stderr)

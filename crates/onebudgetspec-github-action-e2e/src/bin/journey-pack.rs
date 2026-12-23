@@ -2,10 +2,11 @@
 //! measuring every one of a number of budgets, packed by onebudgetspec's own `pack_append` so the
 //! file is exactly what a base branch of that size would have saved. Too large to write by hand.
 //!
-//! Reads one JSON request on stdin: `repository`, `base_ref`, `budgets` (how many), `link_bytes`
-//! (each result's link's length beyond its prefix; 0 for none), `last_run` (the newest run's id,
-//! the one its artifact belongs to), `output`, and `commits`, oldest first, each `sha`, `summary`,
-//! `author` and `committed_at`. Writes the file to `output` and prints its size in bytes.
+//! Reads one JSON request on stdin: `repository`, `base_ref`, `budgets` (how many), `description`
+//! and `command` (what every budget declares, as its budgets file does), `link_bytes` (each
+//! result's link's length beyond its prefix; 0 for none), `last_run` (the newest run's id, the one
+//! its artifact belongs to), `output`, and `commits`, oldest first, each `sha`, `summary`, `author`
+//! and `committed_at`. Writes the file to `output` and prints its size in bytes.
 use std::io::Read;
 
 use onebudgetspec_core::history::{Commit, HistoryPack, pack_append_shrinking_toward};
@@ -14,6 +15,16 @@ use serde_json::{Value, json};
 
 /// Runs packed per call: a whole history at once would hold every result in memory together.
 const BATCH: usize = 25;
+
+/// What every run of the history measures, and how.
+struct Shape<'a> {
+    /// How many budgets.
+    budgets: usize,
+    /// Each budget's description and command, as its budgets file declares them.
+    declared: (&'a Value, &'a Value),
+    /// Each result's link's length beyond its prefix; 0 for none.
+    link_bytes: usize,
+}
 
 fn main() -> Result<(), String> {
     let mut input = String::new();
@@ -25,7 +36,11 @@ fn main() -> Result<(), String> {
     let number = |key: &str| request[key].as_u64().unwrap_or_default();
     let (repository, base_ref) = (text("repository"), text("base_ref"));
     let budgets = usize::try_from(number("budgets")).map_err(|error| error.to_string())?;
-    let link_bytes = usize::try_from(number("link_bytes")).map_err(|error| error.to_string())?;
+    let shape = Shape {
+        budgets,
+        declared: (&request["description"], &request["command"]),
+        link_bytes: usize::try_from(number("link_bytes")).map_err(|error| error.to_string())?,
+    };
     let commits: Vec<Commit> = request["commits"]
         .as_array()
         .ok_or("no commits")?
@@ -63,9 +78,8 @@ fn main() -> Result<(), String> {
                     &repository,
                     &base_ref,
                     (commit, at),
-                    first_run + index as u64,
-                    budgets,
-                    link_bytes,
+                    first_run + u64::try_from(index).unwrap_or(0),
+                    &shape,
                 )
             })
             .collect::<Result<Vec<MeasuredRun>, String>>()?;
@@ -86,12 +100,13 @@ fn run(
     base_ref: &str,
     (commit, at): (&Commit, chrono::DateTime<chrono::Utc>),
     run_id: u64,
-    budgets: usize,
-    link_bytes: usize,
+    shape: &Shape<'_>,
 ) -> Result<MeasuredRun, String> {
     let at = at.to_rfc3339();
-    let catalog: Vec<Value> = (0..budgets).map(budget).collect();
-    let results: Vec<Value> = (0..budgets)
+    let catalog: Vec<Value> = (0..shape.budgets)
+        .map(|index| budget(index, shape.declared))
+        .collect();
+    let results: Vec<Value> = (0..shape.budgets)
         .map(|index| {
             let step = (u64::try_from(index).unwrap_or(0) + run_id) % 3;
             let actual = 10.0 + f64::from(u32::try_from(step).unwrap_or(0)) / 10.0;
@@ -102,9 +117,9 @@ fn run(
                 "error": null, "started_at": at, "ended_at": at,
                 "host": {"load1": 0.5, "cpus": 4, "mem_available_mib": 1024, "conditions": {}},
             });
-            if link_bytes > 0 {
+            if shape.link_bytes > 0 {
                 result["link"] = json!({
-                    "url": format!("https://ci.example/{run_id}/{index}/{}", "x".repeat(link_bytes)),
+                    "url": format!("https://ci.example/{run_id}/{index}/{}", "x".repeat(shape.link_bytes)),
                     "label": "run",
                 });
             }
@@ -121,11 +136,11 @@ fn run(
     serde_json::from_value(document).map_err(|error| error.to_string())
 }
 
-/// Budget `index` as the journey's budgets file declares it.
-fn budget(index: usize) -> Value {
+/// Budget `index` as the journey's budgets file declares it, with this `description` and `command`.
+fn budget(index: usize, (description, command): (&Value, &Value)) -> Value {
     json!({
-        "id": format!("budget-{index:05}"), "file": "budgets.yaml", "description": null, "labels": [],
-        "measure": "reported", "command": ["tool-a-test-job-has"], "unit": "count", "direction": "max",
+        "id": format!("budget-{index:05}"), "file": "budgets.yaml", "description": description,
+        "labels": [], "measure": "reported", "command": command, "unit": "count", "direction": "max",
         "threshold": 1000.0, "timeout_seconds": null,
     })
 }
