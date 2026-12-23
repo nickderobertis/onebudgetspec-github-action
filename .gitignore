@@ -2,6 +2,7 @@
 /node_modules
 /.nx
 /dist
+/budget-reports
 .env
 .env.*
 # Local sync bookkeeping for gh-secrets (per-machine; the manifest itself is

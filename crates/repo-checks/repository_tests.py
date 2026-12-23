@@ -1,4 +1,5 @@
 """Offline release journeys; only the registries are replaced, at their curl boundary."""
+import fnmatch
 import hashlib
 import json
 import os
@@ -665,6 +666,286 @@ printf '%s\\n' "$*" >> {self.temp / 'gh-calls'}
         self.assertIn(f'  onebudgetspec-github-action-{self.VERSION}-x.tar.gz', sums)
         refused = run(['bash', str(self.checkout / 'scripts/publish-payload.sh'), 'nonsense', str(dist)], env=self.environment, cwd=self.temp)
         self.assertEqual(refused.returncode, 2)
+
+
+# Every budgets file here and each budget it holds: the Nx target CI measures it with, the report
+# that target saves, and the ci.yml jobs that run the target and upload that report, each with the
+# step that runs it; or, as `unmeasured`, why CI does not measure it.
+BUDGET_RESULTS = {
+    '.github/reporting/budgets.yaml': {
+        'action-report-github-api-requests-per-run': {
+            'target': 'report-job:budgets',
+            'report': 'budget-reports/report-job.json',
+            'jobs': {'gate': 'just check', 'check-all': 'just check all'},
+        },
+    },
+}
+# The job that collects those uploads: in ci.yml on pull requests, and alone in its own workflow
+# on pushes to main. It runs no budget command, so no required check may wait for it.
+COLLECTOR = 'budget-results'
+COLLECTOR_PUSH_WORKFLOW = '.github/workflows/budget-results.yml'
+COLLECTOR_PERMISSIONS = {'contents': 'read', 'actions': 'read', 'pull-requests': 'write'}
+RELEASED_ACTION = re.compile(r'nickderobertis/onebudgetspec-github-action@v\d+\.\d+\.\d+$')
+# A step running one of these measures budgets.
+MEASURES = re.compile(r'\bjust (?:check|budgets)\b|\bonebudgetspec check\b')
+# The action's own fixture directories hold no production budgets; the rest are build and tool trees.
+NOT_SEARCHED = {'fixture', 'fixtures', '__fixtures__', 'testdata', 'conformance',
+                'node_modules', 'target', '.nx', '.git', 'dist', 'budget-reports'}
+
+
+def searched_files(root, names):
+    """Every file under `root` with one of `names`, relative, outside the trees no budget lives in."""
+    found = []
+    for directory, subdirectories, files in os.walk(root):
+        subdirectories[:] = [name for name in subdirectories if name not in NOT_SEARCHED]
+        found += [str((Path(directory) / name).relative_to(root)) for name in files if name in names]
+    return sorted(found)
+
+
+def workflow_jobs(root):
+    """Each workflow's top-level mapping and its jobs, each job's steps parsed."""
+    workflows = {}
+    for path in sorted((root / '.github/workflows').glob('*.yml')):
+        workflow = mapping(path.read_text())
+        jobs = {name: mapping(body) for name, body in mapping(workflow.get('jobs', '')).items()}
+        for job in jobs.values():
+            job['steps'] = ReleaseWorkflow.steps(job) if 'steps' in job else []
+        workflows[str(path.relative_to(root))] = (workflow, jobs)
+    return workflows
+
+
+def collector_problems(where, job, uploads):
+    """What is wrong with one collecting job: its permissions, its action and what it reads."""
+    problems = []
+    if mapping(job.get('permissions', '')) != COLLECTOR_PERMISSIONS:
+        problems.append(f'{where} must hold exactly the permissions {COLLECTOR_PERMISSIONS}')
+    actions = [step for step in job['steps'] if step.get('uses', '').startswith('nickderobertis/onebudgetspec-github-action@')]
+    if len(actions) != 1 or not RELEASED_ACTION.match(actions[0]['uses']):
+        problems.append(f'{where} must use the released action once, at a release tag')
+        return problems
+    given = mapping(actions[0].get('with', ''))
+    if given.get('collect-only') != 'true':
+        problems.append(f'{where} must be collect-only: give the action collect-only: true')
+    pattern = given.get('saved-results-artifacts', '')
+    for name in uploads:
+        if not pattern or not fnmatch.fnmatchcase(name, pattern):
+            problems.append(f'{where} does not read upload {name}: widen saved-results-artifacts')
+    if any(MEASURES.search(step.get('run', '')) for step in job['steps']):
+        problems.append(f'{where} runs a budget command; it only collects')
+    return problems
+
+
+def budget_wiring(root, listed):
+    """Every way this CI's budget results and their collection disagree with `listed`, as sentences
+    naming the remedy; empty when every budget is saved, uploaded and collected as listed."""
+    problems = []
+    files = searched_files(root, {'budgets.yaml', 'budgets.yml'})
+    for file in sorted(set(files) - set(listed)):
+        problems.append(f'budgets file {file} is not in BUDGET_RESULTS: list each budget it holds')
+    for file in sorted(set(listed) - set(files)):
+        problems.append(f'BUDGET_RESULTS lists {file}, which is not a budgets file here')
+    projects = {}
+    for file in searched_files(root, {'project.json'}):
+        project = json.loads((root / file).read_text())
+        projects[project['name']] = project.get('targets', {})
+    defaults = json.loads((root / 'nx.json').read_text()).get('targetDefaults', {})
+    justfile = (root / 'justfile').read_text()
+    measured_by_recipe = re.search(r'(?m)^budgets [^\n]*:\n(?:    .*\n)*?    .* -t ([\w -]+?)\n', justfile)
+    recipe_targets = measured_by_recipe[1].split() if measured_by_recipe else []
+    if not re.search(r'(?m)^check [^\n]*: \(budgets tier\)', justfile):
+        problems.append('the justfile check recipe no longer runs (budgets tier): every listed command depends on it')
+    workflows = workflow_jobs(root)
+    _, ci_jobs = workflows['.github/workflows/ci.yml']
+    targets, uploads = set(), {}
+    for file in sorted(set(listed) & set(files)):
+        held = re.findall(r'(?m)^\s*(?:-\s+)?id:\s*[\'"]?([^\'"\s#]+)', (root / file).read_text())
+        for budget in sorted(set(held) - set(listed[file])):
+            problems.append(f'budget {budget} in {file} is not in BUDGET_RESULTS: say how CI measures it, or why it does not')
+        for budget in sorted(set(listed[file]) - set(held)):
+            problems.append(f'BUDGET_RESULTS lists budget {budget}, which {file} does not hold')
+        for budget, entry in sorted(listed[file].items()):
+            if 'unmeasured' in entry:
+                if not entry['unmeasured'].strip():
+                    problems.append(f'{budget} is unmeasured without a reason')
+                continue
+            report, target = entry['report'], entry['target']
+            targets.add(target)
+            project, name = target.split(':')
+            options = projects.get(project, {}).get(name)
+            if options is None:
+                problems.append(f'{budget} names target {target}, which no project declares')
+                continue
+            command = options.get('options', {}).get('command', '')
+            if 'onebudgetspec check' not in command or file not in command:
+                problems.append(f'{target} no longer checks {file}')
+            if not re.search(rf'--save-results[ =]{re.escape(report)}(?:\s|$)', command):
+                problems.append(f'{target} no longer saves its report: give it --save-results {report}')
+            if options.get('cache', defaults.get(name, {}).get('cache', False)):
+                if not any(report == output.removeprefix('{workspaceRoot}/').rstrip('/') or report.startswith(output.removeprefix('{workspaceRoot}/').rstrip('/') + '/')
+                           for output in options.get('outputs', [])):
+                    problems.append(f'{target} is cached but its outputs do not name {report}, so a cached run restores no report')
+            if name not in recipe_targets:
+                problems.append(f'the justfile budgets recipe does not run target {name}')
+            for job_name, step_command in entry['jobs'].items():
+                job = ci_jobs.get(job_name)
+                runs = [step.get('run', '') for step in job['steps']] if job else []
+                if step_command not in runs:
+                    problems.append(f'ci.yml job {job_name} no longer runs `{step_command}`, which measures {budget}')
+                    continue
+                artifact = f'budget-check-results-{job_name}'
+                uploads[artifact] = job_name
+                after = job['steps'][runs.index(step_command) + 1:]
+                found = [step for step in after if step.get('uses', '').startswith('actions/upload-artifact@')
+                         and mapping(step.get('with', '')).get('name') == artifact]
+                if not found:
+                    problems.append(f'ci.yml job {job_name} does not upload {artifact} after `{step_command}`: add the upload')
+                    continue
+                path = mapping(found[0]['with']).get('path', '').rstrip('/')
+                if report != path and not report.startswith(path + '/'):
+                    problems.append(f'ci.yml job {job_name} uploads {path}, which does not hold {report}')
+                if not re.search(r'(?<!!)\balways\(\)', found[0].get('if', '')):
+                    problems.append(f'ci.yml job {job_name} skips its {artifact} upload after a failure: give it if: always()')
+    listed_jobs = {job for entries in listed.values() for entry in entries.values() for job in entry.get('jobs', {})}
+    for workflow_file, (_, jobs) in workflows.items():
+        for job_name, job in jobs.items():
+            measures = any(MEASURES.search(step.get('run', '')) for step in job['steps'])
+            if measures and (workflow_file != '.github/workflows/ci.yml' or job_name not in listed_jobs):
+                problems.append(f'{workflow_file} job {job_name} measures budgets but BUDGET_RESULTS names no upload from it')
+            needs = re.findall(r'[\w-]+', job.get('needs', ''))
+            if COLLECTOR in needs:
+                problems.append(f'{workflow_file} job {job_name} waits for {COLLECTOR}, which no check may wait for')
+    for project, project_targets in projects.items():
+        for name, options in project_targets.items():
+            if 'onebudgetspec check' in options.get('options', {}).get('command', '') and f'{project}:{name}' not in targets:
+                problems.append(f'Nx target {project}:{name} checks budgets but BUDGET_RESULTS does not list it')
+    required = re.search(r'"\$script" ([\w -]+?) "\$@"', justfile)
+    if not required or COLLECTOR in required[1].split():
+        problems.append(f'{COLLECTOR} must stay out of the required checks the justfile governance recipe names')
+    collector = ci_jobs.get(COLLECTOR)
+    if collector is None:
+        problems.append(f'ci.yml has no {COLLECTOR} job')
+    else:
+        where = f'ci.yml job {COLLECTOR}'
+        missing = sorted(listed_jobs - set(re.findall(r'[\w-]+', collector.get('needs', ''))))
+        if missing:
+            problems.append(f'{where} does not run after {", ".join(missing)}: add them to its needs')
+        condition = collector.get('if', '')
+        if not re.search(r'(?<!!)\balways\(\)', condition) or "github.event_name == 'pull_request'" not in condition:
+            problems.append(f"{where} must run on every pull request whatever its needs did: if: always() && github.event_name == 'pull_request'")
+        group = mapping(collector.get('concurrency', '')).get('group', '')
+        if not group or expand(group, pull_request_push('a' * 40)) != expand(group, pull_request_push('b' * 40)):
+            problems.append(f'{where} must keep one comment writer per pull request: group by its number')
+        problems += collector_problems(where, collector, uploads)
+    workflow, jobs = workflows.get(COLLECTOR_PUSH_WORKFLOW, ({}, {}))
+    where = f'{COLLECTOR_PUSH_WORKFLOW} job {COLLECTOR}'
+    triggers = mapping(workflow.get('on', ''))
+    if set(triggers) != {'push'} or mapping(triggers['push']).get('branches') != '[main]':
+        problems.append(f'{COLLECTOR_PUSH_WORKFLOW} must run on every push to main, and on nothing else')
+    if set(jobs) != {COLLECTOR}:
+        problems.append(f'{COLLECTOR_PUSH_WORKFLOW} must hold the {COLLECTOR} job alone')
+    else:
+        job = jobs[COLLECTOR]
+        if job.get('needs'):
+            problems.append(f'{where} needs no other job: a base push takes the merged pull request\'s figures')
+        for level, block in (('workflow', workflow.get('concurrency', '')), ('job', job.get('concurrency', ''))):
+            concurrency = mapping(block)
+            group = concurrency.get('group', '')
+            if not group or expand(group, push('a' * 40)) == expand(group, push('b' * 40)) or concurrency.get('cancel-in-progress') != 'false':
+                problems.append(f'{COLLECTOR_PUSH_WORKFLOW} {level} concurrency must be the push\'s commit, never cancelled: group by github.sha')
+        problems += collector_problems(where, job, uploads)
+    return problems
+
+
+class BudgetResults(unittest.TestCase):
+    """Every budget this CI measures saves its report and is uploaded whatever its check said, and one
+    collect-only job reads those uploads on pull requests and on every push to main."""
+
+    def test_the_list_matches_the_repository(self):
+        self.assertEqual(budget_wiring(ROOT, BUDGET_RESULTS), [])
+
+    def copy(self):
+        """The files the wiring is read from, copied into a fresh tree."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        copy = Path(temporary.name)
+        shutil.copytree(ROOT / '.github', copy / '.github')
+        for file in ['justfile', 'nx.json', *searched_files(ROOT, {'project.json'})]:
+            (copy / file).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / file, copy / file)
+        return copy
+
+    def plant(self, copy, file, old, new):
+        path = copy / file
+        text = path.read_text()
+        self.assertIn(old, text, f'the plant must change {file}')
+        path.write_text(text.replace(old, new, 1))
+
+    def test_each_planted_break_is_named(self):
+        upload_gate = "        if: always() && matrix.os == 'ubuntu-latest'\n        with:\n          name: budget-check-results-gate"
+        upload_all = ('      - uses: actions/upload-artifact@v4\n        if: always()\n        with:\n'
+                      '          name: budget-check-results-check-all\n          path: budget-reports/\n          if-no-files-found: ignore\n')
+        target = '.github/reporting/project.json'
+        cases = {
+            'budgets file tools/budgets.yaml is not in BUDGET_RESULTS':
+                [('tools/budgets.yaml', None, 'schema_version: 1\nbudgets:\n  - id: planted\n')],
+            'budget planted in .github/reporting/budgets.yaml is not in BUDGET_RESULTS':
+                [('.github/reporting/budgets.yaml', 'budgets:\n', 'budgets:\n  - id: planted\n    measure: reported\n')],
+            'report-job:budgets no longer saves its report':
+                [(target, ' --save-results budget-reports/report-job.json', '')],
+            'report-job:budgets is cached but its outputs do not name budget-reports/report-job.json':
+                [(target, '"cache": false', '"cache": true')],
+            'ci.yml job check-all does not upload budget-check-results-check-all':
+                [('.github/workflows/ci.yml', upload_all, '')],
+            'ci.yml job gate skips its budget-check-results-gate upload after a failure':
+                [('.github/workflows/ci.yml', upload_gate, upload_gate.replace('always() && ', ''))],
+            '.github/workflows/ci.yml job install measures budgets but BUDGET_RESULTS names no upload from it':
+                [('.github/workflows/ci.yml', '      - run: just install-smoke\n', '      - run: just install-smoke\n      - run: just budgets\n')],
+            'Nx target workspace:lint checks budgets but BUDGET_RESULTS does not list it':
+                [('project.json', '"command": "actionlint && ', '"command": "onebudgetspec check && actionlint && ')],
+            'ci.yml job budget-results does not run after check-all':
+                [('.github/workflows/ci.yml', 'needs: [gate, check-all]', 'needs: [gate]')],
+            'ci.yml job budget-results must run on every pull request whatever its needs did':
+                [('.github/workflows/ci.yml', "if: always() && github.event_name == 'pull_request'", "if: github.event_name == 'pull_request'")],
+            'ci.yml job budget-results must hold exactly the permissions':
+                [('.github/workflows/ci.yml', '      pull-requests: write\n    # One comment', '      pull-requests: write\n      issues: write\n    # One comment')],
+            'job check waits for budget-results':
+                [('.github/workflows/ci.yml', 'needs: [gate, check-all, install, supply-chain, msrv]', 'needs: [gate, check-all, install, supply-chain, msrv, budget-results]')],
+            'ci.yml job budget-results must be collect-only':
+                [('.github/workflows/ci.yml', '          collect-only: true\n', '')],
+            'ci.yml job budget-results does not read upload budget-check-results-gate':
+                [('.github/workflows/ci.yml', 'saved-results-artifacts: budget-check-results-*', 'saved-results-artifacts: budget-check-results-check-all')],
+            f'{COLLECTOR_PUSH_WORKFLOW} workflow concurrency must be the push\'s commit':
+                [(COLLECTOR_PUSH_WORKFLOW, 'group: budget-results-${{ github.sha }}', 'group: budget-results-${{ github.ref }}')],
+            f'{COLLECTOR_PUSH_WORKFLOW} job concurrency must be the push\'s commit':
+                [(COLLECTOR_PUSH_WORKFLOW, '      cancel-in-progress: false\n    steps:', '      cancel-in-progress: true\n    steps:')],
+            f'{COLLECTOR_PUSH_WORKFLOW} must run on every push to main':
+                [(COLLECTOR_PUSH_WORKFLOW, 'on:\n  push:\n    branches: [main]\n', 'on:\n  workflow_dispatch:\n')],
+            f'{COLLECTOR_PUSH_WORKFLOW} job budget-results must use the released action once, at a release tag':
+                [(COLLECTOR_PUSH_WORKFLOW, 'onebudgetspec-github-action@v0.5.0', 'onebudgetspec-github-action@main')],
+        }
+        self.assertEqual(budget_wiring(self.copy(), BUDGET_RESULTS), [], 'the control: the copy is wired')
+        for expected, plants in cases.items():
+            with self.subTest(expected):
+                copy = self.copy()
+                for file, old, new in plants:
+                    if old is None:
+                        (copy / file).parent.mkdir(parents=True, exist_ok=True)
+                        (copy / file).write_text(new)
+                    else:
+                        self.plant(copy, file, old, new)
+                problems = budget_wiring(copy, BUDGET_RESULTS)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(expected, problems[0])
+
+    def test_a_list_missing_a_file_or_a_budget_is_refused(self):
+        file, = BUDGET_RESULTS
+        self.assertIn(f'budgets file {file} is not in BUDGET_RESULTS: list each budget it holds', budget_wiring(ROOT, {}))
+        budget = 'action-report-github-api-requests-per-run'
+        without = {file: {key: value for key, value in BUDGET_RESULTS[file].items() if key != budget}}
+        problems = budget_wiring(ROOT, without)
+        self.assertIn(f'budget {budget} in {file} is not in BUDGET_RESULTS: say how CI measures it, or why it does not', problems)
+        unmeasured = {file: {budget: {'unmeasured': 'planted: CI does not measure it'}}}
+        self.assertIn('Nx target report-job:budgets checks budgets but BUDGET_RESULTS does not list it', budget_wiring(ROOT, unmeasured))
 
 
 if __name__ == '__main__':
