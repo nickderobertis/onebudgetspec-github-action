@@ -225,10 +225,10 @@ def expected_range(text, budget):
 class Judged(History):
     """Flags follow onebudgetspec's shared definition, as `history change` gives it."""
 
-    STEADY = [10.0, 10.6, 9.4, 10.5, 9.5] + [10.0, 10.1, 10.0, 9.9] * 5
+    STEADY = [10.6, 9.4] + [10.0, 10.1, 10.0, 9.9] * 5
 
     def based(self, **extra):
-        """25 base pushes: a budget whose first 5 commits vary widely and whose last 20 barely move,
+        """22 base pushes: a budget whose first 2 commits vary widely and whose last 20 barely move,
         so the last 20's mean and deviation are not the whole history's; one that alternates; and two
         with a limit of 25."""
         for index, steady in enumerate(self.STEADY):
@@ -289,8 +289,8 @@ class Judged(History):
                          {'steady': 'worse', 'limited-b': 'worse', 'tight': 'normal', 'limited-a': 'normal'})
         for budget in ('steady', 'limited-b'):
             self.assert_states_its_range(flagged, budget, released)
-            # The whole history's range, from all 25 commits, not the last 20's figures.
-            self.assertEqual(released[budget]['baseline']['measurements'], 25)
+            # The whole history's range, from all 22 commits, not the last 20's figures.
+            self.assertEqual(released[budget]['baseline']['measurements'], 22)
         attention = table_rows(section(self.host.comments[-1]['body'], 'attention'))
         self.assertEqual(attention['limited-b'][1], 'Over limit · outside expected range')
         self.assertEqual(attention['steady'][1], 'Outside expected range')
@@ -656,6 +656,9 @@ class Handed(History):
 
 # What onebudgetspec reads one saved file up to, and what it writes the compact file toward.
 READER_LIMIT = 64_000_000
+# One step of a job over thousands of budgets: onebudgetspec reads, judges and packs a history of
+# millions of results, which takes minutes in the instrumented build the merge path measures.
+SCALE_SECONDS = 1800
 # The phrase for each kind of thing a compact file counts in `dropped`, as `pack_append` says it.
 LEFT_OUT = {
     'links': r'the links of (\d+) results? in the oldest runs',
@@ -680,7 +683,7 @@ class Scale(History):
         previous = self.home / 'previous.json'
         request = {'repository': harness.REPOSITORY, 'base_ref': 'main', 'budgets': budgets, 'link_bytes': link_bytes,
                    'last_run': 1399, 'output': str(previous), 'commits': commits}
-        writer = os.environ.get('JOURNEY_PACK') or str(harness.ROOT / 'target/debug/journey-pack')
+        writer = os.environ["JOURNEY_PACK"]
         written = subprocess.run([writer], input=json.dumps(request), capture_output=True, text=True, timeout=900, check=False)
         self.assertEqual(written.returncode, 0, written.stderr)
         self.assertLess(int(written.stdout), READER_LIMIT, 'a reader takes the file before')
@@ -702,7 +705,7 @@ class Scale(History):
         """A pull request collecting its test job's figures, squashed onto main: its job and the merge."""
         self.repository.git('checkout', '--quiet', '-b', 'feature')
         head = self.repository.commit('a change')
-        pull = Collect.collect(self, head, base, self.handed(budgets, value, link_bytes))
+        pull = Collect.collect(self, head, base, self.handed(budgets, value, link_bytes), seconds=SCALE_SECONDS)
         self.assertEqual(pull.exit_code, 0, pull.stdout)
         self.repository.git('checkout', '--quiet', 'main')
         self.repository.git('merge', '--quiet', '--squash', 'feature')
@@ -718,7 +721,7 @@ class Scale(History):
         self.assertEqual(len(judged), 5000)
         self.assertEqual({budget['baseline']['measurements'] for budget in judged}, {199})
         self.assertEqual(pull.rows()['budget-00000']['baseline_n'], 20)
-        pushed = self.job('push', merge, inputs=example_inputs())
+        pushed = self.job('push', merge, inputs=example_inputs(), seconds=SCALE_SECONDS)
         self.assertEqual(pushed.exit_code, 0, pushed.stdout)
         files = self.host.artifact_files(pushed.run_id, HISTORY)
         self.assertLess(len(files[PACK]), READER_LIMIT)
@@ -734,14 +737,15 @@ class Scale(History):
         listed = self.released('history', 'list', '--unit', harness.REPOSITORY, '--json', '--limit', '3')
         self.assertEqual(len(listed['rows']), 3)
         self.repository.git('checkout', '--quiet', '-b', 'next')
-        later = Collect.collect(self, self.repository.commit('the next change'), merge, self.handed(5000, 10.0))
+        later = Collect.collect(self, self.repository.commit('the next change'), merge, self.handed(5000, 10.0),
+                                seconds=SCALE_SECONDS)
         self.assertEqual({budget['baseline']['measurements'] for budget in
                           later.saved('comparison-report.json')['analysis']['budgets']}, {200})
 
     def test_a_compact_file_that_must_leave_something_out_says_what_and_still_reads(self):
         base = self.scaled(1000, link_bytes=232)
         _, merge = self.merged(base, 1000, 10.1, link_bytes=2000)
-        pushed = self.job('push', merge, inputs=example_inputs())
+        pushed = self.job('push', merge, inputs=example_inputs(), seconds=SCALE_SECONDS)
         self.assertEqual(pushed.exit_code, 0, pushed.stdout)
         pack = json.loads(self.host.artifact_files(pushed.run_id, HISTORY)[PACK])
         dropped = {kind: count for kind, count in pack['dropped'].items() if count}

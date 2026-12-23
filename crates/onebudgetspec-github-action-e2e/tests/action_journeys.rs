@@ -39,6 +39,7 @@ fn run_journeys(file: &str, rendered: &std::path::Path) {
         .arg(crate_directory.join(file))
         .env("SCAFFOLD_BINARY", support::binary())
         .env("JOURNEY_RENDERED", rendered)
+        .env("JOURNEY_PACK", env!("CARGO_BIN_EXE_journey-pack"))
         .current_dir(crate_directory)
         .output()
         .expect("uv runs the journeys; install it with `just bootstrap`");
