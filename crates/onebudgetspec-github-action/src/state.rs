@@ -46,6 +46,12 @@ pub mod file {
     pub const MARKDOWN: &str = "report.md";
     /// The base job's `RollingHistory`; the plugin reads exactly this name.
     pub const ROLLING: &str = "rolling-history.json";
+    /// The base job's compact history, alone in its own artifact.
+    pub const PACK: &str = onebudgetspec_core::history::PACK_FILE;
+    /// The base history file the plugin read for this run, in the state directory.
+    pub const PRIOR: &str = "prior-history.json";
+    /// The saved runs a base push gathered of commits its history was missing.
+    pub const GATHERED: &str = "gathered-runs.json";
     /// The job's own telemetry.
     pub const TELEMETRY: &str = "report-job.json";
     /// The hidden state directory, which an artifact upload leaves out.
@@ -73,9 +79,10 @@ pub fn read_json(path: &Path) -> Result<Value, Failure> {
         .map_err(|error| Failure::output(format!("{} is not JSON: {error}", path.display())))
 }
 
-/// Save `value` as JSON.
+/// Save `value` as compact JSON: at thousands of budgets the saved files run to tens of
+/// megabytes, which indentation would nearly double for every reader and upload.
 pub fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), Failure> {
-    let bytes = serde_json::to_vec_pretty(value)
+    let bytes = serde_json::to_vec(value)
         .map_err(|error| Failure::output(format!("cannot encode {}: {error}", path.display())))?;
     write_bytes(path, &bytes)
 }

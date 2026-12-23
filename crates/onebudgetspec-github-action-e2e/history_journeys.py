@@ -1,0 +1,874 @@
+"""The compact base history and the shared definition of a change, end to end: action.yml's own steps
+over successive base pushes and pull requests, read back by the released onebudgetspec command line
+through the released plugin's provider. Only the GitHub service, release host and package index are
+doubled; `JOURNEY_PACK` names this crate's fixture writer for the journeys at scale."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests/action-harness'))
+import yaml
+
+import action_journeys
+from action_journeys import ARTIFACTS, COUNT, Journey, section, table_rows
+import harness
+from harness import budgets_yaml, check_report, check_result, event_pull_request, zipped
+
+HISTORY = 'budget-history'
+PACK = 'budget-history.json'
+CONCLUDE_STEP = 'Conclude with the ordinary budget verdict'
+EXAMPLE = harness.ROOT / 'examples/collect-budget-results.yml'
+
+
+def value_of(budget):
+    """A reported command writing the figure the checkout holds for `budget`, counting its runs."""
+    return ['bash', '-c', f'{COUNT} echo "{{\\"value\\": $(cat values/{budget})}}" > "$ONEBUDGETSPEC_RESULT"']
+
+
+class History(Journey):
+    """Successive base pushes and pull requests over one real repository."""
+
+    def setUp(self):
+        super().setUp()
+        self.host.repository = self.repository
+        self.home = Path(tempfile.mkdtemp(prefix='released-'))
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(self.home)], check=False))
+
+    def figures(self, **values):
+        """Budgets reading their figure from the checkout, with these values and limits."""
+        budgets = []
+        for budget, spec in values.items():
+            figure, options = (spec, {}) if not isinstance(spec, tuple) else spec
+            self.repository.write(f'values/{budget}', f'{figure}\n')
+            budgets.append((budget, value_of(budget), {'threshold': 100, **options}))
+        self.repository.write('budgets.yaml', budgets_yaml(budgets))
+
+    def push(self, message='base', **options):
+        """A base push of a new commit, its job run through action.yml."""
+        job = self.base(self.repository.commit(message), **options)
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        return job
+
+    def pack(self, job):
+        """The compact history a base push saved in its own artifact, or None."""
+        files = self.host.artifact_files(job.run_id, HISTORY)
+        return json.loads(files[PACK]) if files else None
+
+    @staticmethod
+    def held(pack):
+        """The commits a compact file holds a run of, in its order."""
+        return [pack['commits'][run['commit']]['sha'] for run in pack['runs']]
+
+    def branch(self):
+        """The base branch's commits, oldest first, as the journey pushed them."""
+        return self.repository.git('rev-list', '--first-parent', '--reverse', 'main').split()
+
+    def released(self, *arguments, environment=None):
+        """The released onebudgetspec, run from a directory outside the checkout, reading the
+        uploaded artifacts through the released plugin's provider."""
+        other = self.home / 'elsewhere'
+        other.mkdir(exist_ok=True)
+        answer = harness.bounded_run(
+            [str(harness.released_core()), *arguments], cwd=other, capture_output=True, text=True,
+            env={'PATH': f'{harness.released_provider()}:{os.environ["PATH"]}', 'HOME': str(self.home),
+                 'ONEBUDGETSPEC_CACHE_DIR': str(self.home / 'cache'), 'GH_TOKEN': 'real-token',
+                 **harness.real_gh_environment(self.host.url, self.home), **(environment or {})})
+        self.assertEqual(answer.returncode, 0, answer.stderr)
+        return json.loads(answer.stdout)
+
+    @staticmethod
+    def extra_requests(job):
+        """What a base push no pull request merged spent filling in history: its archive requests
+        beyond the plugin's read and the one `merged_change` that ends its own commit's lookup."""
+        detail = job.saved('report-job.json')['metrics'][action_journeys.API_METRIC]['detail']
+        archive, plugin = map(int, re.search(r'archive=(\d+) \(history QueryCost (\d+)', detail).groups())
+        return archive - plugin - 1
+
+    def rolling_only(self, commits, per_file):
+        """A repository a release before the compact history measured: `commits` base commits, each
+        held by the rolling file of one base run every `per_file` commits, and no compact file."""
+        self.figures(steady=10)
+        heads = [self.repository.commit(f'old {index}') for index in range(commits)]
+        catalog = yaml.safe_load(budgets_yaml([('steady', value_of('steady'), {'threshold': 100})]))['budgets']
+        listed = [{**budget, 'file': 'budgets.yaml', 'description': None, 'labels': [], 'timeout_seconds': None}
+                  for budget in catalog]
+
+        def run(index, head):
+            return {'schema_version': 1, 'repository': harness.REPOSITORY, 'head_sha': head, 'base_ref': 'main',
+                    'run_id': str(200 + index), 'run_url': f'https://github.com/owner/repo/actions/runs/{200 + index}',
+                    'attempt': 1, 'completed_at': f'2026-10-01T{index // 60:02d}:{index % 60:02d}:00Z',
+                    'catalog': listed, 'results': check_report(check_result('steady', 10 + index % 3,
+                                                                            ended_at='2026-10-01T00:00:00Z')),
+                    'unavailable': [], 'enforcement_exclude_labels': [], 'result_notes': []}
+        runs = [run(index, head) for index, head in enumerate(heads)]
+        for run_ in runs:
+            run_['results'] = json.loads(run_['results'])
+        for at in range(commits - 1, -1, -per_file):
+            window = runs[max(0, at - per_file + 1):at + 1]
+            rolling = {'schema_version': 1, 'repository': harness.REPOSITORY, 'base_ref': 'main', 'runs': window}
+            run_id = 200 + at
+            self.host.add_run(run_id, heads[at], minute=at % 600)
+            self.host.attach(run_id, 'budget-results', zipped({'rolling-history.json': json.dumps(rolling)}))
+        return heads
+
+
+class Compact(History):
+    """Each base push saves budget-history.json in its own artifact, gathering what it misses."""
+
+    def test_pushes_from_a_rolling_only_repository_hold_every_commit_and_the_released_cli_lists_them(self):
+        old = self.rolling_only(150, per_file=10)
+        pushed = []
+        for index in range(3):
+            self.figures(steady=10 + index % 2)
+            job = self.push(f'push {index}')
+            pushed.append(job.sha)
+            self.assertLessEqual(self.extra_requests(job), 10, job.stdout)
+            pack = self.pack(job)
+            self.assertIsNotNone(pack, job.stdout)
+            held = self.held(pack)
+            # Every pushed commit is held, in the branch's order, after the commits filled in before it.
+            self.assertEqual(held[-len(pushed):], pushed)
+            self.assertEqual(held, [sha for sha in self.branch() if sha in held])
+            if index == 0:
+                # The newest rolling file, then the listing and nine older files: 100 old commits.
+                self.assertEqual(len(held), 101)
+        # The second push took in the rest within its own 10 extra requests; the third sent none.
+        self.assertEqual(self.extra_requests(job), 0)
+        self.assertEqual(self.held(pack), old + pushed)
+        self.assertEqual(len(pack['commits']), len(old) + len(pushed))
+        for commit in pack['commits']:
+            self.assertTrue(commit['summary'] and commit['author'] and commit['committed_at'], commit)
+        self.assertEqual({budget['id']: budget['threshold'] for budget in pack['budgets']}, {'steady': 100.0})
+        # The released command line lists that history: one row, every held commit a point of it.
+        listed = self.released('history', 'list', '--unit', harness.REPOSITORY, '--json')
+        [row] = listed['rows']
+        self.assertEqual(row['id'], 'steady')
+        self.assertEqual(row['current'], 10.0)
+
+    def test_a_pull_request_saves_no_compact_file_and_reads_its_baseline_from_one(self):
+        self.figures(steady=10)
+        for _ in range(3):
+            base = self.push()
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        self.figures(steady=11)
+        head = self.repository.commit('a change')
+        self.host.clear_requests()
+        job = self.pull_request(head, base.sha)
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        self.assertNotIn('history-upload', job.uploaded)
+        self.assertEqual([a['name'] for a in self.host.artifacts[str(job.run_id)]], ['budget-results'])
+        # Its baseline is the base's compact file: one listing and one download, and nothing else read.
+        self.assertEqual(self.host.count(r'/artifacts\?name=budget-history&'), 1)
+        self.assertEqual(self.host.count(r'/artifacts/\d+/zip'), 1)
+        self.assertEqual(job.rows()['steady']['baseline_n'], 3)
+
+    def test_overlapping_and_cancelled_pushes_leave_no_commit_out(self):
+        self.figures(steady=10)
+        first = self.push('first')
+        # Two pushes overlap: the second reads the base before the first one's run uploads anything,
+        # so its file holds the commit before and its own, and neither holds both.
+        overlapped = self.push('overlapped')
+        uploaded = self.host.artifacts.pop(str(overlapped.run_id))
+        racing = self.push('racing')
+        self.host.artifacts[str(overlapped.run_id)] = uploaded
+        self.assertEqual(self.held(self.pack(racing)), [first.sha, racing.sha])
+        # A merged pull request whose base push the next push cancelled: its run left nothing.
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        self.figures(steady=12)
+        head = self.repository.commit('the pull request')
+        pull = self.pull_request(head, racing.sha)
+        self.assertEqual(pull.exit_code, 0, pull.stdout)
+        self.repository.git('checkout', '--quiet', 'main')
+        self.repository.git('merge', '--quiet', '--squash', 'feature')
+        cancelled = self.repository.commit('squash')
+        self.host.merge_pull_request(cancelled, head)
+        self.host.add_run(9000, cancelled, status='completed')
+        self.host.runs[-1]['conclusion'] = 'cancelled'
+        # A fork's merged pull request: its run's result never fills its gap.
+        self.repository.git('checkout', '--quiet', '-b', 'forked')
+        forked_head = self.repository.commit('from a fork')
+        fork = self.pull_request(forked_head, cancelled, head_repository='someone/repo')
+        self.assertEqual(fork.exit_code, 0, fork.stdout)
+        self.repository.git('checkout', '--quiet', 'main')
+        self.repository.git('merge', '--quiet', '--squash', 'forked')
+        forked = self.repository.commit('squash the fork')
+        self.host.merge_pull_request(forked, forked_head, number=2)
+        later = self.push('later')
+        held = self.held(self.pack(later))
+        self.assertEqual(held, [first.sha, overlapped.sha, racing.sha, cancelled, later.sha])
+        self.assertNotIn(forked, held)
+        self.assertLessEqual(self.extra_requests(later), 10)
+        details = section(later.markdown(), 'details')
+        self.assertIn('1 missing base commit(s) filled in from the base\'s own saved results', details)
+        self.assertIn('1 missing base commit(s) filled in from their merged pull requests\' figures', details)
+        self.assertIn('1 missing base commit(s) stay gaps: named_artifacts found no unexpired budget-results artifact',
+                      details)
+        # The cancelled commit holds the merged pull request's exact figure, under its own commit.
+        pack = self.pack(later)
+        run = pack['runs'][held.index(cancelled)]
+        self.assertEqual(run['run_id'], str(pull.run_id))
+        self.assertEqual(run['results'][0][1], 12.0)
+
+
+
+def expected_range(text, budget):
+    """The expected range and commit count a comment row or job log line states for `budget`."""
+    found = re.search(rf'{re.escape(budget)}\b.*?expected ([0-9.,]+) to ([0-9.,]+) [a-z]+, from (\d+) commits', text)
+    return None if found is None else (float(found[1].replace(',', '')), float(found[2].replace(',', '')), int(found[3]))
+
+
+class Judged(History):
+    """Flags follow onebudgetspec's shared definition, as `history change` gives it."""
+
+    STEADY = [10.6, 9.4] + [10.0, 10.1, 10.0, 9.9] * 5
+
+    def based(self, **extra):
+        """22 base pushes: a budget whose first 2 commits vary widely and whose last 20 barely move,
+        so the last 20's mean and deviation are not the whole history's; one that alternates; and two
+        with a limit of 25."""
+        for index, steady in enumerate(self.STEADY):
+            self.figures(steady=steady, tight=5.0 + index % 2 / 10, **{
+                'limited-a': (20 + index % 2 / 10, {'threshold': 25}),
+                'limited-b': (20 + index % 2 / 10, {'threshold': 25})}, **extra)
+            base = self.push()
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        return base
+
+    def change(self, number, head, base):
+        """Pull request `number` at `head`, its job run through action.yml."""
+        self.host.head = head
+        event = event_pull_request(number, head, base)
+        return self.job('pull_request', head, event=event, base_ref='main')
+
+    def released_change(self, number, head):
+        """The released `history change` of pull request `number`'s result at `head`, by budget."""
+        answer = self.released('history', 'change', '--unit', harness.REPOSITORY, str(number), '--head', head,
+                               '--json')
+        return answer, {row['id']: row for row in answer['rows']}
+
+    def assert_states_its_range(self, job, budget, released):
+        """The comment and the job log state the expected range `history change` judged `budget`
+        against, and the commits behind it, exactly as the saved judgement holds it."""
+        baseline = released[budget]['baseline']
+        saved = next(judged for judged in job.saved('comparison-report.json')['analysis']['budgets']
+                     if judged['id'] == budget)['baseline']
+        self.assertEqual((saved['low'], saved['high'], saved['measurements']),
+                         (baseline['low'], baseline['high'], baseline['measurements']))
+        for shown in (self.host.comments[-1]['body'], job.logs[CONCLUDE_STEP]):
+            low, high, commits = expected_range(shown, budget)
+            self.assertEqual(commits, baseline['measurements'])
+            self.assertAlmostEqual(low, baseline['low'], delta=abs(baseline['low']) * 5e-3)
+            self.assertAlmostEqual(high, baseline['high'], delta=abs(baseline['high']) * 5e-3)
+
+    def test_flags_are_adverse_results_outside_the_expected_range_of_the_whole_history(self):
+        base = self.based()
+        # Moves inside the expected range only: nothing is flagged, and the job passes as usual.
+        self.figures(steady=10.1, tight=5.05, **{'limited-a': (20.05, {'threshold': 25}),
+                                                 'limited-b': (20.1, {'threshold': 25})})
+        quiet = self.change(1, self.repository.commit('moves within range'), base.sha)
+        self.assertEqual(quiet.exit_code, 0, quiet.stdout)
+        self.assertFalse([row['id'] for row in quiet.rows().values() if row.get('flag')])
+        self.assertEqual(table_rows(section(self.host.comments[-1]['body'], 'attention')), {})
+        self.assertNotIn('Outside the expected range', quiet.logs[CONCLUDE_STEP])
+        # One adverse result outside it, and one also over its limit: both flagged, and the over
+        # one alone fails the job, as the ordinary verdict says.
+        self.figures(steady=13, tight=5.05, **{'limited-a': (20.05, {'threshold': 25}),
+                                               'limited-b': (30, {'threshold': 25})})
+        head = self.repository.commit('one regression, one overrun')
+        flagged = self.change(1, head, base.sha)
+        self.assertEqual(flagged.exit_code, 1, flagged.stdout)
+        rows = flagged.rows()
+        self.assertEqual(sorted(row['id'] for row in rows.values() if row.get('flag')), ['limited-b', 'steady'])
+        _, released = self.released_change(1, head)
+        self.assertEqual({budget: row['state'] for budget, row in released.items()},
+                         {'steady': 'worse', 'limited-b': 'worse', 'tight': 'normal', 'limited-a': 'normal'})
+        for budget in ('steady', 'limited-b'):
+            self.assert_states_its_range(flagged, budget, released)
+            # The whole history's range, from all 22 commits, not the last 20's figures.
+            self.assertEqual(released[budget]['baseline']['measurements'], 22)
+        attention = table_rows(section(self.host.comments[-1]['body'], 'attention'))
+        self.assertEqual(attention['limited-b'][1], 'Over limit · outside expected range')
+        self.assertEqual(attention['steady'][1], 'Outside expected range')
+        # Every figure over at most 20 commits says how many it covers.
+        body = self.host.comments[-1]['body']
+        for row in table_rows(section(body, 'attention')).values():
+            if 'SD' in row[0]:
+                self.assertIn('vs last 20 commits', row[0])
+        for line in flagged.logs[CONCLUDE_STEP].splitlines():
+            if ' SD ' in line or 'mean ' in line:
+                self.assertIn('vs last 20 commits', line)
+
+    def test_a_limit_the_pull_request_loosened_enough_accepts_its_result(self):
+        base = self.based()
+        # Both results are adverse and outside their ranges; the pull request loosens both limits
+        # in its own budgets file, to 40: one result is now within it, the other still over.
+        self.figures(steady=10.0, tight=5.0, **{'limited-a': (30, {'threshold': 40}),
+                                                'limited-b': (50, {'threshold': 40})})
+        head = self.repository.commit('loosen both limits')
+        job = self.change(2, head, base.sha)
+        self.assertEqual(job.exit_code, 1, job.stdout)
+        self.assertEqual(sorted(row['id'] for row in job.rows().values() if row.get('flag')), ['limited-b'])
+        body = self.host.comments[-1]['body']
+        attention = table_rows(section(body, 'attention'))
+        self.assertNotIn('limited-a', attention)
+        self.assertIn('accepted: limit loosened from 25 count to 40 count', body)
+        self.assertIn('accepted: limit loosened from 25 count to 40 count', job.logs[CONCLUDE_STEP])
+        self.assertEqual(attention['limited-b'][1], 'Over limit · outside expected range')
+        answer, released = self.released_change(2, head)
+        self.assertEqual(released['limited-a']['state'], 'accepted')
+        self.assertEqual(released['limited-b']['state'], 'worse')
+        self.assertEqual(released['limited-a']['regression']['limit'], {'from': 25.0, 'to': 40.0})
+        self.assert_states_its_range(job, 'limited-b', released)
+        judged = {item['id']: item for item in job.saved('comparison-report.json')['analysis']['budgets']}
+        self.assertEqual(judged['limited-a']['accepted'], [25.0, 40.0])
+
+
+class Settings(History):
+    """What counts as a change is onebudgetspec's own configuration, from the checkout and the step."""
+
+    def test_a_project_file_moves_the_flags_and_every_surface_reads_it(self):
+        # The default noise floor is 1% of the mean; this project's is 20%, so a 30% rise of a steady
+        # budget is no longer outside its expected range.
+        self.repository.write('onebudgetspec.yaml', 'analysis:\n  noise_floor_percent: 20\n')
+        for index in range(8):
+            self.figures(steady=10 + index % 2 / 10)
+            base = self.push()
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        self.figures(steady=11.5)
+        head = self.repository.commit('a rise inside the project\'s range')
+        job = self.pull_request(head, base.sha)
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        self.assertFalse(job.rows()['steady'].get('flag'))
+        self.assertEqual(job.saved('budget-run.json')['analysis'], {'noise_floor_percent': 20.0})
+        self.assertEqual(self.pack(base)['analysis'], {'noise_floor_percent': 20.0})
+        notes = job.logs[CONCLUDE_STEP]
+        self.assertIn('analysis.noise_floor_percent = 20 (project', notes)
+        body = self.host.comments[-1]['body']
+        self.assertIn('analysis.noise_floor_percent = 20 (project', body)
+        # The released command line, from another directory, judges every budget alike under the
+        # project layer the saved results carry.
+        answer = self.released('history', 'change', '--unit', harness.REPOSITORY, '1', '--head', head, '--json')
+        self.assertEqual(answer['analysis']['noise_floor_percent']['layer'], 'project')
+        self.assertEqual({row['id']: row['state'] for row in answer['rows']}, {'steady': 'normal'})
+        self.assertEqual(answer['rows'][0]['baseline']['low'],
+                         job.saved('comparison-report.json')['analysis']['budgets'][0]['baseline']['low'])
+        # Without the project file, the same rise is flagged: the file is what moved it.
+        self.repository.git('rm', '--quiet', 'onebudgetspec.yaml')
+        unset = self.pull_request(self.repository.commit('the default settings'), base.sha)
+        self.assertTrue(unset.rows()['steady'].get('flag'))
+
+    def test_a_value_set_in_the_step_environment_is_named_and_never_saved(self):
+        self.repository.write('onebudgetspec.yaml', 'analysis:\n  noise_floor_percent: 20\n')
+        for index in range(6):
+            self.figures(steady=10 + index % 2 / 10)
+            base = self.push()
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        self.figures(steady=10.1)
+        environment = {'JOURNEY_COUNTS': str(self.counts), 'ONEBUDGETSPEC_ANALYSIS__CONFIDENCE': '0.9'}
+        job = self.pull_request(self.repository.commit('a change'), base.sha, environment=environment)
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        line = next(line for line in self.host.comments[-1]['body'].splitlines() if 'Judged as a change by' in line)
+        self.assertIn('analysis.confidence = 0.9 (environment: ONEBUDGETSPEC_ANALYSIS__CONFIDENCE)', line)
+        self.assertIn('analysis.noise_floor_percent = 20 (project', line)
+        self.assertEqual(job.saved('budget-run.json')['analysis'], {'noise_floor_percent': 20.0})
+        self.assertEqual(job.saved('comparison-input.json')['current']['analysis'], {'noise_floor_percent': 20.0})
+        # A base push under the same environment saves the project file's values alone.
+        pushed = self.push(environment=environment)
+        self.assertEqual(self.pack(pushed)['analysis'], {'noise_floor_percent': 20.0})
+        self.assertNotIn('analysis', json.loads(self.host.artifact_files(pushed.run_id)['rolling-history.json'])['runs'][-1])
+
+    def test_with_every_default_the_comment_names_no_setting(self):
+        self.figures(steady=10)
+        job = self.push()
+        self.assertNotIn('Judged as a change by', job.markdown())
+        self.assertIn('Judged as a change by: analysis.min_noise_ratio = 3 (default)', job.logs[CONCLUDE_STEP])
+        self.assertNotIn('analysis', job.saved('budget-run.json'))
+
+
+class Measurements(History):
+    """What a result carries beside its figure passes through unchanged."""
+
+    def test_samples_a_measured_time_and_a_link_reach_every_saved_file_and_the_comment(self):
+        written = ('{\\"value\\": 12, \\"samples\\": [11.5, 12, 12.5], \\"measured_at\\": \\"2026-11-02T03:04:05Z\\", '
+                   '\\"link\\": {\\"url\\": \\"https://ci.example/trace/7\\", \\"label\\": \\"trace\\"}}')
+        self.repository.write('budgets.yaml', budgets_yaml([
+            ('sampled', ['bash', '-c', f'echo "{written}" > "$ONEBUDGETSPEC_RESULT"'], {}),
+        ]))
+        first = self.push()
+        base = self.push()
+        [result] = base.saved('budget-run.json')['results']['results']
+        self.assertEqual((result['samples'], result['measured_at'], result['link']),
+                         ([11.5, 12.0, 12.5], '2026-11-02T03:04:05Z', {'url': 'https://ci.example/trace/7', 'label': 'trace'}))
+        pack = self.pack(base)
+        self.assertEqual(self.held(pack), [first.sha, base.sha])
+        for run in pack['runs']:
+            [[_, value, _, _, extras]] = run['results']
+            self.assertEqual(value, 12.0)
+            self.assertEqual(extras['samples'], [11.5, 12.0, 12.5])
+            self.assertEqual(extras['measured_at'], '2026-11-02T03:04:05Z')
+            self.assertEqual(pack['links'][extras['link']], {'url': 'https://ci.example/trace/7', 'label': 'trace'})
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        job = self.pull_request(self.repository.commit('a change'), base.sha)
+        # The row names the budget with its result's link, and its figure with when it was measured.
+        row = next(line for line in self.host.comments[-1]['body'].splitlines() if line.startswith('| **sampled**'))
+        self.assertTrue(row.startswith('| **sampled** · [trace](https://ci.example/trace/7) |'), row)
+        self.assertIn('<br>measured 2026-11-02 03:04 UTC', row)
+        self.assertEqual(job.saved('budget-run.json')['results']['results'][0]['samples'], [11.5, 12.0, 12.5])
+
+
+def example_inputs():
+    """The collect-only job's action inputs exactly as the example workflow writes them, the token
+    the expression names given its value."""
+    workflow = yaml.safe_load(EXAMPLE.read_text())
+    step = workflow['jobs']['budgets']['steps'][-1]
+    inputs = {name: json.dumps(value) if isinstance(value, bool) else str(value) for name, value in step['with'].items()}
+    inputs['token'] = 'real-token'
+    return inputs
+
+
+def example_uploads():
+    """The artifact each measuring job of the example uploads its reports as."""
+    workflow = yaml.safe_load(EXAMPLE.read_text())
+    return [step['with']['name'] for job in workflow['jobs'].values() for step in job['steps']
+            if step.get('uses', '').startswith('actions/upload-artifact@')]
+
+
+class Collect(History):
+    """A collect-only job runs no budget command and fails on no budget."""
+
+    def catalog(self):
+        """One budget whose saved result is over its limit, one only another job's tool can measure,
+        one whose command would leave a marker file, and one nobody measures."""
+        self.repository.write('budgets.yaml', budgets_yaml([
+            ('would-fail', ['bash', '-c', f'{COUNT} echo \'{{"value": 500}}\' > "$ONEBUDGETSPEC_RESULT"'], {}),
+            ('needs-a-tool', ['tool-only-a-test-job-has', '--measure'], {}),
+            ('leaves-a-marker', ['bash', '-c', f'{COUNT} touch marker; echo \'{{"value": 3}}\' > "$ONEBUDGETSPEC_RESULT"'], {}),
+            ('nobody-measures', ['tool-nobody-has'], {}),
+        ]))
+
+    def collect(self, head, base, artifacts, **options):
+        """The example's collect-only job on pull request 1, its run's other jobs having uploaded
+        `artifacts`, a name to its files."""
+        self.next_run += 1
+        for name, files in artifacts.items():
+            self.host.attach(self.next_run, name, zipped(files))
+        self.host.head = head
+        return self.job('pull_request', head, event=event_pull_request(1, head, base), base_ref='main',
+                        run_id=self.next_run, inputs=example_inputs(), **options)
+
+    def test_the_example_job_collects_what_other_jobs_saved_and_fails_on_no_budget(self):
+        self.assertEqual(example_inputs()['collect-only'], 'true')
+        self.assertEqual(example_uploads(), ['budget-check-results-test', 'budget-check-results-build'])
+        self.catalog()
+        base = self.repository.commit('catalog')
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        head = self.repository.commit('a change')
+        test, build = example_uploads()
+        saved = {test: {'test.json': check_report(check_result('would-fail', 500), check_result('leaves-a-marker', 3))},
+                 build: {'build.json': check_report()}}
+        job = self.collect(head, base, saved)
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        self.assertEqual(self.executed(), [], 'no budget command started')
+        self.assertFalse((self.repository.path / 'marker').exists())
+        rows = job.rows()
+        self.assertEqual((rows['would-fail']['verdict'], rows['would-fail']['current']), ('over', 500.0))
+        self.assertEqual(rows['leaves-a-marker']['current'], 3.0)
+        for budget in ('needs-a-tool', 'nobody-measures'):
+            self.assertEqual(rows[budget]['unavailable'], 'no saved result was found on this run')
+        log = job.logs[CONCLUDE_STEP]
+        self.assertTrue(log.startswith('Budget check failed'), log)
+        self.assertIn('collect-only: this job ran no budget command and no budget fails it', log)
+        self.assertIn('needs-a-tool', log)
+        # Nothing measured: said plainly, every budget named, and a base push saves no result.
+        empty = self.collect(head, base, {})
+        self.assertEqual(empty.exit_code, 0, empty.stdout)
+        line = ('No budget was measured on this run, so no result is saved: no job of it handed over a figure for '
+                'would-fail, needs-a-tool, leaves-a-marker, nobody-measures.')
+        self.assertIn(line, empty.markdown())
+        self.assertIn(line, empty.logs[CONCLUDE_STEP])
+        self.repository.git('checkout', '--quiet', 'main')
+        pushed = self.job('push', self.repository.commit('a base push no pull request made'), inputs=example_inputs())
+        self.assertEqual(pushed.exit_code, 0, pushed.stdout)
+        self.assertIn('No budget was measured on this run', pushed.markdown())
+        self.assertIsNone(self.pack(pushed))
+        self.assertNotIn('rolling-history.json', self.host.artifact_files(pushed.run_id))
+        self.assertEqual(self.executed(), [])
+        self.assertFalse((self.repository.path / 'marker').exists())
+
+    def two_workflows(self, push_workflow):
+        """A pull request measured by a workflow of its own, merged, then the base push's collect-only
+        job in `push_workflow`; decoy results of the same artifact name sit beside the real one."""
+        self.figures(**{'pr-measured': 7, 'slow-check': (40, {'threshold': 50})})
+        base = self.repository.commit('catalog')
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        self.figures(**{'pr-measured': 8, 'slow-check': (42, {'threshold': 50})})
+        earlier = self.repository.commit('an earlier head')
+        self.pull_request(earlier, base, workflow=41)
+        self.figures(**{'pr-measured': 9, 'slow-check': (44, {'threshold': 50})})
+        head = self.repository.commit('the last head')
+        pull = self.pull_request(head, base, workflow=41)
+        self.assertEqual(pull.exit_code, 0, pull.stdout)
+        figures = json.loads(self.host.artifact_files(pull.run_id)['budget-run.json'])
+        # Decoys at the last head: a push run of the branch, and another pull request's run.
+        decoy = zipped({'budget-run.json': json.dumps({**figures, 'run_id': '1'})})
+        self.host.add_run(7001, head, branch='feature', event='push', minute=1001)
+        self.host.attach(7001, 'budget-results', decoy)
+        other = self.repository.commit('another pull request')
+        self.host.add_run(7002, other, branch='other', event='pull_request', minute=1002)
+        self.host.attach(7002, 'budget-results', decoy)
+        self.repository.git('checkout', '--quiet', 'main')
+        self.repository.git('merge', '--quiet', '--squash', 'feature')
+        merge = self.repository.commit('squash')
+        self.host.merge_pull_request(merge, head)
+        self.host.clear_requests()
+        pushed = self.job('push', merge, inputs=example_inputs(), workflow=push_workflow)
+        self.assertEqual(pushed.exit_code, 0, pushed.stdout)
+        self.assertEqual(self.executed(), [], 'the push started no budget command')
+        return figures, pull, pushed
+
+    def assert_exact_figures(self, figures, pushed):
+        saved = pushed.saved('budget-run.json')['results']['results']
+        wanted = {result['id']: result for result in figures['results']['results']}
+        for result in saved:
+            self.assertEqual({key: result[key] for key in ('actual', 'verdict', 'started_at', 'ended_at')},
+                             {key: wanted[result['id']][key] for key in ('actual', 'verdict', 'started_at', 'ended_at')})
+        self.assertEqual(sorted(result['id'] for result in saved), ['pr-measured', 'slow-check'])
+        pack = self.pack(pushed)
+        [run] = [run for run in pack['runs'] if pack['commits'][run['commit']]['sha'] == pushed.sha]
+        values = {pack['budgets'][index]['id']: value for index, value, *_ in run['results']}
+        self.assertEqual(values, {'pr-measured': 9.0, 'slow-check': 44.0})
+
+    def test_a_push_only_workflow_saves_the_merged_pull_requests_exact_figures(self):
+        figures, pull, pushed = self.two_workflows(push_workflow=42)
+        self.assertEqual(pull.workflow, 41)
+        self.assert_exact_figures(figures, pushed)
+        self.assertIn(f"2 rows are the figures of merged pull request #1's run {pull.run_id}", pushed.markdown())
+        # The next pull request reads its baseline from that history.
+        self.repository.git('checkout', '--quiet', '-b', 'next')
+        self.figures(**{'pr-measured': 9, 'slow-check': (44, {'threshold': 50})})
+        later = self.pull_request(self.repository.commit('the next change'), pushed.sha, workflow=41)
+        self.assertEqual(later.rows()['pr-measured']['baseline_n'], 1)
+        self.assertEqual(later.saved('comparison-input.json')['baseline'][0]['head_sha'], pushed.sha)
+
+    def test_one_workflow_for_both_events_saves_the_same_files(self):
+        figures, _, pushed = self.two_workflows(push_workflow=41)
+        self.assert_exact_figures(figures, pushed)
+
+
+class Handed(History):
+    """Every report a job of the run saved reaches the results, whatever its job did."""
+
+    def released_check(self, report, *budgets):
+        """The released `onebudgetspec check --save-results` of `budgets` in the checkout."""
+        arguments = [str(harness.released_core()), 'check', 'budgets.yaml', '--save-results', str(report)]
+        for budget in budgets:
+            arguments += ['--id', budget]
+        answer = harness.bounded_run(arguments, cwd=self.repository.path, capture_output=True, text=True,
+                                     env={**os.environ, 'JOURNEY_COUNTS': str(self.counts)})
+        return answer.returncode, json.loads(report.read_text())
+
+    def test_reports_from_several_jobs_reach_the_results_with_their_values(self):
+        sampled = ('{\\"value\\": 6, \\"samples\\": [5, 6, 7], \\"measured_at\\": \\"2026-11-02T03:04:05Z\\", '
+                   '\\"link\\": {\\"url\\": \\"https://ci.example/run/9\\", \\"label\\": \\"run\\"}}')
+        self.repository.write('budgets.yaml', budgets_yaml([
+            ('passes', ['bash', '-c', f'{COUNT} echo "{sampled}" > "$ONEBUDGETSPEC_RESULT"'], {}),
+            ('over', value_of('over'), {'threshold': 10}),
+            ('cached', value_of('cached'), {}),
+            ('pair-a', value_of('pair-a'), {}),
+            ('pair-b', value_of('pair-b'), {}),
+            ('pr-only', value_of('pr-only'), {}),
+            ('nobody', ['tool-nobody-has'], {}),
+        ]))
+        for budget, figure in {'over': 30, 'cached': 4, 'pair-a': 1, 'pair-b': 2, 'pr-only': 5}.items():
+            self.repository.write(f'values/{budget}', f'{figure}\n')
+        base = self.repository.commit('catalog')
+        reports = Path(self.home) / 'reports'
+        reports.mkdir()
+        # A build cache restores the report an earlier run saved: measured before this head existed.
+        _, cached = self.released_check(reports / 'cached.json', 'cached')
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        subprocess.run(['sleep', '1.1'], check=True)
+        head = self.repository.commit('a change')
+        self.reset_counts()
+        passed, passing = self.released_check(reports / 'passes.json', 'passes')
+        failed, overrun = self.released_check(reports / 'over.json', 'over')
+        _, pair_a = self.released_check(reports / 'pair-a.json', 'pair-a')
+        _, pair_b = self.released_check(reports / 'pair-b.json', 'pair-b')
+        _, pr_only = self.released_check(reports / 'pr-only.json', 'pr-only')
+        self.assertEqual((passed, failed), (0, 1), 'one check passed, one failed its job')
+        self.assertEqual(sorted(self.executed()), ['over', 'pair-a', 'pair-b', 'passes', 'pr-only'])
+        handed = {
+            'budget-check-results-test': {'passes.json': json.dumps(passing), 'pr-only.json': json.dumps(pr_only)},
+            'budget-check-results-lint': {'over.json': json.dumps(overrun)},
+            'budget-check-results-build': {'cached.json': json.dumps(cached)},
+            'budget-check-results-both': {'a.json': json.dumps(pair_a), 'b.json': json.dumps(pair_b)},
+        }
+        self.next_run += 1
+        for name, files in handed.items():
+            self.host.attach(self.next_run, name, zipped(files))
+        self.host.head = head
+        job = self.job('pull_request', head, event=event_pull_request(1, head, base), base_ref='main',
+                       run_id=self.next_run, inputs=example_inputs())
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        self.assertEqual(self.executed(), [], 'the cached report\'s command ran no more, nor any other')
+        saved = {result['id']: result for result in json.loads(self.host.artifact_files(job.run_id)['budget-run.json'])['results']['results']}
+        originals = {result['id']: result for report in (passing, overrun, cached, pair_a, pair_b, pr_only)
+                     for result in report['results']}
+        self.assertEqual(sorted(saved), sorted(originals))
+        for budget, original in originals.items():
+            for key in ('actual', 'verdict', 'started_at', 'ended_at', 'samples', 'measured_at', 'link'):
+                self.assertEqual(saved[budget].get(key), original.get(key), (budget, key))
+        self.assertEqual(saved['passes']['samples'], [5.0, 6.0, 7.0])
+        self.assertEqual(saved['over']['verdict'], 'over')
+        notes = {note['id']: note['note'] for note in job.saved('budget-run.json')['result_notes']}
+        self.assertEqual(list(notes), ['cached'])
+        self.assertTrue(notes['cached'].startswith('replayed from cache'))
+        self.assertNotIn('nobody', saved)
+        reason = 'no saved result was found on this run'
+        self.assertEqual(job.rows()['nobody']['unavailable'], reason)
+        self.assertIn(f'nobody: {reason}', job.logs[CONCLUDE_STEP])
+        details = section(self.host.comments[-1]['body'], 'details')
+        self.assertIn('nobody', action_journeys.listed(details, 'Not measured on this run'))
+        self.assertEqual(action_journeys.listed(details, 'Why some figures are missing')['nobody'], reason)
+        # The base push after the merge saves those same figures, and names the budget still unmeasured.
+        self.repository.git('checkout', '--quiet', 'main')
+        self.repository.git('merge', '--quiet', '--squash', 'feature')
+        merge = self.repository.commit('squash')
+        self.host.merge_pull_request(merge, head)
+        pushed = self.job('push', merge, inputs=example_inputs())
+        self.assertEqual(pushed.exit_code, 0, pushed.stdout)
+        self.assertEqual(self.executed(), [])
+        kept = {result['id']: result for result in pushed.saved('budget-run.json')['results']['results']}
+        for budget, original in originals.items():
+            self.assertEqual((kept[budget]['actual'], kept[budget]['verdict'], kept[budget]['ended_at']),
+                             (original['actual'], original['verdict'], original['ended_at']), budget)
+        self.assertEqual(kept['pr-only']['actual'], 5.0)
+        self.assertEqual(pushed.rows()['nobody']['unavailable'], 'not measured: this collect-only job runs no budget '
+                         'command, and the merged pull request\'s run holds no figure for it')
+        self.assertIn('nobody', [run['id'] for run in pushed.saved('budget-run.json')['unavailable']])
+
+
+
+# What onebudgetspec reads one saved file up to, and what it writes the compact file toward.
+READER_LIMIT = 64_000_000
+# One step of a job over thousands of budgets: onebudgetspec reads, judges and packs a history of
+# millions of results, which takes minutes in the instrumented build the merge path measures.
+SCALE_SECONDS = 1800
+# What each budget of the scale journeys declares, as a real catalog's do: a description saying what
+# it measures and the command a test job runs, which the runner here does not have.
+DECLARED = {
+    'description': 'Gzipped bytes of one route\'s JavaScript bundle, as the production build emits it for the '
+                   'route this budget names; a test job measures it after the build and saves its report.',
+    'command': ['tool-a-test-job-has', 'measure-route-bundle', '--gzip', '--from', 'dist/routes'],
+}
+# The phrase for each kind of thing a compact file counts in `dropped`, as `pack_append` says it.
+LEFT_OUT = {
+    'links': r'the links of (\d+) results? in the oldest runs',
+    'runs': r'the (\d+ )?oldest runs?, whose results joined the earlier history',
+    'steps': r'(\d+) older steps? of budgets that are not worse',
+    'budgets': r'the earlier history of (\d+) budgets? that (?:is|are) (?:not|still) worse',
+}
+
+
+class Scale(History):
+    """A base history at thousands of budgets stays readable, and says what it left out."""
+
+    def scaled(self, budgets, link_bytes=0):
+        """`budgets` budgets only a test job's tool can measure, 199 base commits, and the compact
+        file a base branch of that size saved at the last of them, its runs measuring every budget."""
+        catalog = yaml.safe_load(budgets_yaml([
+            # Each its own list: one shared would be written as an alias, which onebudgetspec refuses.
+            (f'budget-{index:05}', list(DECLARED['command']), {'threshold': 1000}) for index in range(budgets)]))
+        for budget in catalog['budgets']:
+            budget['description'] = DECLARED['description']
+        self.repository.write('budgets.yaml', yaml.safe_dump(catalog))
+        for index in range(199):
+            self.repository.commit(f'base {index}')
+        log = self.repository.git('log', '--first-parent', '--reverse', '--format=%H%x1f%s%x1f%an%x1f%cI', 'main')
+        commits = [dict(zip(('sha', 'summary', 'author', 'committed_at'), line.split('\x1f'))) for line in log.splitlines()]
+        previous = self.home / 'previous.json'
+        request = {'repository': harness.REPOSITORY, 'base_ref': 'main', 'budgets': budgets, 'link_bytes': link_bytes,
+                   'last_run': 1399, 'output': str(previous), 'commits': commits, **DECLARED}
+        writer = os.environ["JOURNEY_PACK"]
+        written = subprocess.run([writer], input=json.dumps(request), capture_output=True, text=True, timeout=900, check=False)
+        self.assertEqual(written.returncode, 0, written.stderr)
+        self.assertLess(int(written.stdout), READER_LIMIT, 'a reader takes the file before')
+        self.host.add_run(1399, commits[-1]['sha'], minute=1399)
+        self.host.attach(1399, HISTORY, zipped({PACK: previous.read_bytes()}))
+        return commits[-1]['sha']
+
+    def handed(self, budgets, value, link_bytes=0):
+        """Every budget's figure as a test job of the run saved it."""
+        results = []
+        for index in range(budgets):
+            result = check_result(f'budget-{index:05}', value, threshold=1000)
+            if link_bytes:
+                result['link'] = {'url': f'https://ci.example/handed/{index}/' + 'y' * link_bytes, 'label': 'run'}
+            results.append(result)
+        return {'budget-check-results-test': {'test.json': check_report(*results)}}
+
+    def merged(self, base, budgets, value, link_bytes=0):
+        """A pull request collecting its test job's figures, squashed onto main: its job and the merge."""
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        head = self.repository.commit('a change')
+        pull = Collect.collect(self, head, base, self.handed(budgets, value, link_bytes), seconds=SCALE_SECONDS)
+        self.assertEqual(pull.exit_code, 0, pull.stdout)
+        self.repository.git('checkout', '--quiet', 'main')
+        self.repository.git('merge', '--quiet', '--squash', 'feature')
+        merge = self.repository.commit('squash')
+        self.host.merge_pull_request(merge, head)
+        return pull, merge
+
+    def test_five_thousand_budgets_keep_a_readable_history_and_a_baseline(self):
+        base = self.scaled(5000)
+        pull, merge = self.merged(base, 5000, 10.1)
+        # The pull request read its baseline from the 199-commit file.
+        judged = pull.saved('comparison-report.json')['analysis']['budgets']
+        self.assertEqual(len(judged), 5000)
+        self.assertEqual({budget['baseline']['measurements'] for budget in judged}, {199})
+        self.assertEqual(pull.rows()['budget-00000']['baseline_n'], 20)
+        pushed = self.job('push', merge, inputs=example_inputs(), seconds=SCALE_SECONDS)
+        self.assertEqual(pushed.exit_code, 0, pushed.stdout)
+        files = self.host.artifact_files(pushed.run_id, HISTORY)
+        self.assertLess(len(files[PACK]), READER_LIMIT)
+        pack = json.loads(files[PACK])
+        self.assertEqual(len(pack['runs']), 200)
+        self.assertEqual(self.held(pack)[-1], merge)
+        self.assertNotIn('dropped', pack)
+        # The 20-commit file would pass what a reader reads, so it is left out, and said so.
+        self.assertNotIn('rolling-history.json', self.host.artifact_files(pushed.run_id))
+        self.assertRegex(section(pushed.markdown(), 'details'),
+                         r'rolling-history.json left out: at \d+ bytes it would pass the 64000000 bytes a reader reads')
+        # The released command line reads it, and the next pull request takes its baseline from it.
+        listed = self.released('history', 'list', '--unit', harness.REPOSITORY, '--json', '--limit', '3')
+        self.assertEqual(len(listed['rows']), 3)
+        self.repository.git('checkout', '--quiet', '-b', 'next')
+        later = Collect.collect(self, self.repository.commit('the next change'), merge, self.handed(5000, 10.0),
+                                seconds=SCALE_SECONDS)
+        self.assertEqual({budget['baseline']['measurements'] for budget in
+                          later.saved('comparison-report.json')['analysis']['budgets']}, {200})
+
+    def test_a_compact_file_that_must_leave_something_out_says_what_and_still_reads(self):
+        base = self.scaled(1000, link_bytes=232)
+        _, merge = self.merged(base, 1000, 10.1, link_bytes=2000)
+        pushed = self.job('push', merge, inputs=example_inputs(), seconds=SCALE_SECONDS)
+        self.assertEqual(pushed.exit_code, 0, pushed.stdout)
+        pack = json.loads(self.host.artifact_files(pushed.run_id, HISTORY)[PACK])
+        dropped = {kind: count for kind, count in pack['dropped'].items() if count}
+        self.assertTrue(dropped, 'the file had to leave something out')
+        # The job log names each kind it left out with its number, as the saved file counts them.
+        lines = [line for line in pushed.logs[CONCLUDE_STEP].splitlines() if line.startswith('Left out for size: ')]
+        self.assertEqual(len(lines), len(dropped), lines)
+        for kind, count in dropped.items():
+            [line] = [line for line in lines if re.search(LEFT_OUT[kind], line)]
+            said = re.search(LEFT_OUT[kind], line)[1]
+            self.assertEqual(int(said) if said and said.strip() else 1, count, line)
+        self.assertIn(lines[0], pushed.markdown())
+        listed = self.released('history', 'list', '--unit', harness.REPOSITORY, '--json', '--limit', '1')
+        self.assertEqual(len(listed['rows']), 1)
+
+
+class Direct(History):
+    """The direct tool takes the same new flags, and refuses what cannot work."""
+
+    def report(self, tools, *arguments, mode='base'):
+        """The installed driver's `report` for a base push, or another `mode`, reading the saved
+        history `none`."""
+        return harness.bounded_run(
+            [str(tools / 'onebudgetspec-github-action'), 'report', '--repo', harness.REPOSITORY, '--base-ref', 'main',
+             '--mode', mode, '--saved-history', str(self.home / 'none'), *arguments],
+            cwd=self.repository.path, capture_output=True, text=True,
+            env={**action_journeys.clean_environment(), 'JOURNEY_COUNTS': str(self.counts),
+                 'PATH': f'{tools}:{os.environ["PATH"]}'})
+
+    def test_history_out_receives_the_compact_file_and_bad_flags_are_refused(self):
+        self.figures(steady=10)
+        tools = self.push().temp / 'onebudgetspec-action/tools'
+        self.repository.commit('a local commit')
+        history = self.home / 'history'
+        saved = self.report(tools, '--out', str(self.home / 'out'), '--history-out', str(history))
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        pack = json.loads((history / PACK).read_text())
+        self.assertEqual(self.held(pack), [self.repository.git('rev-parse', 'HEAD')])
+        self.assertNotIn(PACK, os.listdir(self.home / 'out'))
+        # Without --history-out a base run saves no compact file, and an earlier one is never left.
+        bare = self.report(tools, '--out', str(self.home / 'bare'))
+        self.assertEqual(bare.returncode, 0, bare.stderr)
+        self.assertFalse(list((self.home / 'bare').rglob(PACK)))
+        (history / PACK).write_text('stale')
+        read_only = self.report(tools, '--out', str(self.home / 'again'), '--history-out', str(history), mode='read-only')
+        self.assertEqual(read_only.returncode, 0, read_only.stderr)
+        self.assertFalse((history / PACK).exists(), 'a run that saves none leaves no earlier one to upload')
+        blocked = self.home / 'blocked'
+        blocked.write_text('a file, not a directory')
+        answer = self.report(tools, '--out', str(self.home / 'o1'), '--history-out', str(blocked))
+        self.assertEqual(answer.returncode, 1)
+        self.assertIn('choose a writable --history-out', answer.stderr)
+        for arguments, said in ((['--history-artifact-name', 'budget-results'], 'must differ from --artifact-name'),
+                                (['--history-out', str(self.home / 'o2' / 'inside')], '--history-out lies inside --out'),
+                                (['--history-artifact-name', ' '], '--history-artifact-name must not be blank'),
+                                (['--collect-only', 'perhaps'], 'unsupported arguments')):
+            answer = self.report(tools, '--out', str(self.home / 'o2'), *arguments)
+            self.assertEqual(answer.returncode, 2, arguments)
+            self.assertIn(said, answer.stderr)
+        self.assertEqual(self.executed(), ['steady'] * 4, 'only the runs that were not refused measured')
+
+    def test_settings_onebudgetspec_refuses_are_the_ordinary_refusal(self):
+        # As onebudgetspec's own commands refuse them: nothing is measured or judged, and exit 2.
+        self.repository.write('onebudgetspec.yaml', 'analysis:\n  confidence: 2\n')
+        self.figures(steady=10)
+        job = self.base(self.repository.commit('an invalid project file'))
+        self.assertEqual(job.exit_code, 2, job.stdout)
+        [line] = job.logs[CONCLUDE_STEP].splitlines()
+        self.assertTrue(line.startswith('No budget verdict: the report stopped: '), line)
+        self.assertIn('analysis.confidence', line)
+        self.assertEqual(self.executed(), [])
+        self.assertIsNone(self.pack(job))
+
+V041 = Path(__file__).resolve().parent / 'fixtures/v0.4.1'
+
+
+class Release041(unittest.TestCase):
+    """A workflow written for release 0.4.1, `fixtures/v0.4.1/budget-report.yml` as that release's
+    example wrote it, runs unedited on this release as it ran there, recorded in `journey.json`."""
+
+    def test_its_workflow_runs_unedited_with_the_same_verdicts_comment_and_artifact(self):
+        import fixture_repository
+        released = json.loads((V041 / 'journey.json').read_text())
+        workflow = yaml.safe_load((V041 / 'budget-report.yml').read_text())
+        action = yaml.safe_load((harness.ROOT / 'action.yml').read_text())
+        self.assertLessEqual(set(workflow['jobs']['budgets']['steps'][-1]['with']), set(action['inputs']))
+        journey = fixture_repository.run(harness, fixture_repository.workflow_inputs(V041 / 'budget-report.yml'))
+        self.assertEqual([job['name'] for job in journey['jobs']], [job['name'] for job in released['jobs']])
+        for job, then in zip(journey['jobs'], released['jobs']):
+            with self.subTest(job=job['name']):
+                self.assertEqual(job['exit_code'], then['exit_code'])
+                self.assertEqual({budget: row['verdict'] for budget, row in job['rows'].items()},
+                                 {budget: row['verdict'] for budget, row in then['rows'].items()})
+                # Uploaded under the name the workflow reads it by, holding what 0.4.1's held.
+                self.assertLessEqual(set(then['artifact_files']), set(job['artifact_files']))
+                # A capture keeps the last base push's comment field alone, and a base push posts none.
+                if 'comment' in then:
+                    self.assertEqual(job['comment'] is not None, then['comment'] is not None)
+        # Its rolling file reads in onebudgetspec 0.3.0, the release 0.4.1 installed.
+        rolling = journey['rolling_history']
+        *baseline, current = rolling['runs']
+        with tempfile.TemporaryDirectory() as directory:
+            saved = Path(directory) / 'input.json'
+            saved.write_text(json.dumps({'schema_version': 1, 'current': current, 'baseline': baseline}))
+            answer = harness.bounded_run([str(harness.released_core('0.3.0')), 'report', '--json', '--input', str(saved)],
+                                         capture_output=True, text=True)
+        self.assertIn(answer.returncode, (0, 1), answer.stderr)
+        report = json.loads(answer.stdout)
+        self.assertEqual(report['current']['head_sha'], current['head_sha'])
+        self.assertEqual({row['id'] for row in report['rows'] if row.get('baseline_n') == len(baseline)},
+                         {'requests-read', 'bundle-bytes', 'coverage-percent', 'enforced-limit', 'shadow-limit',
+                          'job-requests'})
+
+if __name__ == '__main__':
+    unittest.main(verbosity=1)

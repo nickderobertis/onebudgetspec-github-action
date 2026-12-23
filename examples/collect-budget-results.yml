@@ -1,0 +1,85 @@
+# The one job a repository whose other jobs already run and enforce their budgets adds: after them,
+# whatever they did, it collects the reports they saved and keeps the base history. It runs no budget
+# command and fails on no budget, so do not make it a required check: no merge should wait for it.
+#
+# Where this workflow does not run on pushes to the base branch, or lets one base push cancel or
+# replace another's run, put this job alone in a second workflow that runs only on `push` to the
+# base. It needs no other job there: a base push takes the merged pull request's figures, whichever
+# workflow saved them.
+#
+# A budget several systems measure takes its history from one system, always the same one: Linux
+# x86_64 wherever Linux measures it, otherwise the one system that does. Only that system's report is
+# uploaded under `budget-check-results-<job>`; another system's figure never stands in for a missing
+# one, and each system still checks its own limit in its own job.
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One group per pull request, or per base commit: two pushes to one pull request share one, and two
+# base pushes never do, so neither cancels the other's run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # Each measuring job checks and enforces its budgets as it already does, saving its reports.
+      - run: onebudgetspec check --save-results budget-reports/test.json
+      # Its reports, uploaded whatever its check said, so a failed check's figures are collected too.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: budget-check-results-test
+          path: budget-reports/
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: onebudgetspec check --save-results budget-reports/build.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: budget-check-results-build
+          path: budget-reports/
+
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      # This system checks its own limits; Linux measures these budgets, so nothing is uploaded here.
+      - run: onebudgetspec check
+
+  budgets:
+    needs: [test, build, test-macos]
+    # Runs whatever its predecessors did, so a failed check's figures are still collected.
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    # One writer per pull request, as the host has no atomic comment create; one per base commit.
+    concurrency:
+      group: budget-report-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: false
+    steps:
+      # Full history: onevcs proves each saved base commit's ancestry from the checkout.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: nickderobertis/onebudgetspec-github-action@v0.5.0
+        with:
+          token: ${{ github.token }}
+          collect-only: true
+          saved-results-artifacts: budget-check-results-*

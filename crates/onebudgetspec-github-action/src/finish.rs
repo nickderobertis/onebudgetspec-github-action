@@ -6,17 +6,18 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use onebudgetspec_core::comparison::{
-    BudgetRun, ComparisonInput, ComparisonReport, RollingHistory,
-};
-use onebudgetspec_core::render_markdown;
+use onebudgetspec_core::comparison::{BudgetRun, ComparisonReport, RollingHistory};
+use onebudgetspec_core::history::Commit;
+use onebudgetspec_core::measured::{self, MeasuredComparison, MeasuredRun};
 use serde_json::Value;
 
 use crate::catalog;
 use crate::cli::FinishArgs;
+use crate::history::{self, Prior};
 use crate::job_log::JobLog;
 use crate::proxy;
 use crate::report;
+use crate::rows;
 use crate::state::{self, Destination, Failure, Phases, RollingDecision, file};
 use crate::telemetry::{self, Metric};
 use crate::tools;
@@ -57,7 +58,7 @@ pub fn run(args: &FinishArgs) -> Result<ExitCode, Failure> {
 
 /// The ordinary exit of a saved run, under its saved enforcement selection.
 fn saved_exit(run: Value) -> Option<u8> {
-    let current: BudgetRun = serde_json::from_value(run).ok()?;
+    let current: BudgetRun = serde_json::from_value::<MeasuredRun>(run).ok()?.run;
     let report = ComparisonReport {
         schema_version: 1,
         current,
@@ -73,49 +74,44 @@ fn saved_document<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Fail
 }
 
 /// Stop the timer, save the telemetry, run the own commands, post the one comment and save the
-/// completed verdicts, and the verdict for the job log when there is one.
+/// completed verdicts and a base push's compact history, and the verdict for the job log when
+/// there is one.
 pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<ExitCode, Failure> {
     let stopped_at = report::now();
     let state_directory = state::state_directory(out);
     let mut continuation = state::read_json(&state_directory.join(file::CONTINUATION))?;
     let rolling = RollingDecision::from_continuation(&continuation)?;
     let wiring = report::wiring(&state_directory)?;
-    let mut input: ComparisonInput = saved_document(&out.join(file::INPUT))?;
     // The comparison's copy has no omitted budgets; this one, which is saved, keeps them.
-    let mut current: BudgetRun = saved_document(&out.join(file::BUDGET_RUN))?;
-    let own = own_inputs(&continuation, &current);
+    let mut current: MeasuredRun = saved_document(&out.join(file::BUDGET_RUN))?;
+    let own = own_inputs(&continuation, &current.run);
     let phased = continuation["phased"].as_bool().unwrap_or(false);
     let job_labels = job_labels(&continuation);
     let persistence = persistence(phased, own.is_empty());
-    let own_figures = metrics(
-        &continuation,
-        &wiring.log,
-        Interval::Ended {
-            stopped_at,
-            delivered: false,
-        },
-        main_upload,
-    );
+    let ended = Interval::Ended {
+        stopped_at,
+        delivered: false,
+    };
+    let own_figures = metrics(&continuation, &wiring.log, ended, main_upload);
     telemetry::write(
         &out.join(file::TELEMETRY),
         &job_labels,
         &own_figures,
         persistence,
     )?;
-    let (own, not_run) = write_own_telemetry(own, &current, &job_labels, &own_figures, persistence);
+    let (own, not_run) =
+        write_own_telemetry(own, &current.run, &job_labels, &own_figures, persistence);
     let changed = !own.is_empty() || !not_run.is_empty();
 
     let mut diagnostics = strings(&continuation["diagnostics"]);
-    if phased && main_upload != "success" {
-        diagnostics.push(format!(
-            "the main result upload ended {main_upload}: the previous artifact stays intact and this run's entry is lost from the base history"
-        ));
-    }
+    diagnostics.extend((phased && main_upload != "success").then(|| format!(
+        "the main result upload ended {main_upload}: the previous artifact stays intact and this run's entry is lost from the base history"
+    )));
     let core_cli = tools::locate(tools::CORE)?;
-    apply_reasons(&mut current, not_run);
-    let mut own_unchecked = None;
-    if changed {
-        own_unchecked = judge_own(
+    let (commits, prior) = report::history_again(&continuation);
+    apply_reasons(&mut current.run, not_run);
+    let own_unchecked = if changed {
+        let judged = judge_own(
             &core_cli,
             &wiring,
             &own,
@@ -123,19 +119,28 @@ pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<E
             report::deny_of(&continuation),
             log,
         );
-        carry_into_rolling(out, &current)?;
-        state::write_json(&out.join(file::BUDGET_RUN), &current)?;
-        input.current = report::without_omitted(&current, &strings(&continuation["omit_labels"]));
-        state::write_json(&out.join(file::INPUT), &input)?;
-    }
+        save_own_verdicts(out, &continuation, &current, (&commits, prior.as_ref()))?;
+        judged
+    } else {
+        None
+    };
     report::settle_pending_rolling(
         out,
         rolling,
-        &input.baseline,
-        &current,
+        prior.as_ref().map(|(_, prior)| prior),
+        &current.run,
         own_unchecked.as_ref().map(|(code, _)| *code),
         &mut diagnostics,
     )?;
+    let unchecked = unchecked(&continuation).or(own_unchecked);
+    let mut notes: Vec<String> = strings(&continuation["settings_line"]);
+    let history_saved = save_pack(
+        &continuation,
+        &state_directory,
+        (prior.as_ref().map(|(_, prior)| prior), &current, &commits),
+        unchecked.is_none(),
+        (&mut diagnostics, &mut notes),
+    );
     let phase_start = report::now();
     let mut compared = report::compare(&core_cli, &out.join(file::INPUT))?;
     if let Some(to) = destination(&continuation) {
@@ -148,35 +153,132 @@ pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<E
             phase_start,
         );
         // The saved file holds the whole job's requests; the interval it records ended earlier.
+        let delivered = Interval::Ended {
+            stopped_at,
+            delivered: true,
+        };
+        let figures = metrics(&continuation, &wiring.log, delivered, main_upload);
         telemetry::write(
             &out.join(file::TELEMETRY),
             &job_labels,
-            &metrics(
-                &continuation,
-                &wiring.log,
-                Interval::Ended {
-                    stopped_at,
-                    delivered: true,
-                },
-                main_upload,
-            ),
+            &figures,
             persistence,
         )?;
     }
     report::save_report(out, &mut compared, &diagnostics)?;
-    let unchecked = unchecked(&continuation).or(own_unchecked);
-    if let Some(log) = log {
-        match &unchecked {
-            Some((code, reason)) => log.save_unchecked(*code, reason)?,
-            None => log.save_verdict(&compared)?,
-        }
-    }
-    let exit_status = unchecked.map_or_else(|| compared.exit_code(), |(code, _)| code);
+    let exit_status = verdict(
+        log,
+        &compared,
+        unchecked,
+        notes,
+        continuation["collect_only"] == true,
+    )?;
     if phased {
-        writeln!(std::io::stdout().lock(), "final-upload={changed}")
+        let uploads = format!("final-upload={changed}\nhistory-upload={history_saved}");
+        writeln!(std::io::stdout().lock(), "{uploads}")
             .map_err(|error| Failure::output(format!("output failed: {error}")))?;
     }
     Ok(ExitCode::from(u8::try_from(exit_status).unwrap_or(1)))
+}
+
+/// Save the verdict for the job log and answer the job's exit: an enforced check that could not
+/// run outranks the ordinary one, and a collect-only job fails on no budget.
+fn verdict(
+    log: Option<&JobLog>,
+    compared: &MeasuredComparison,
+    unchecked: Option<(i32, String)>,
+    mut notes: Vec<String>,
+    collect_only: bool,
+) -> Result<i32, Failure> {
+    if collect_only {
+        notes.push(COLLECT_ONLY_NOTE.to_owned());
+    }
+    if let Some(log) = log {
+        match &unchecked {
+            Some((code, reason)) => log.save_unchecked(*code, reason)?,
+            None => log.save_verdict(compared)?,
+        }
+        log.save_notes(&notes)?;
+    }
+    Ok(if collect_only {
+        0
+    } else {
+        unchecked.map_or_else(|| compared.exit_code(), |(code, _)| code)
+    })
+}
+
+/// Why a collect-only job's exit is 0 whatever its rows say, under the verdict they give.
+const COLLECT_ONLY_NOTE: &str = "collect-only: this job ran no budget command and no budget fails it; each verdict above is the one its own job saved";
+
+/// Save a base push's compact history beside the results, for its own artifact: the file before,
+/// the runs gathered of missing commits, and this run, as onebudgetspec packs them. What it left
+/// out for size is said in the comment and the job log alike. Answers whether a file was saved.
+fn save_pack(
+    continuation: &Value,
+    state_directory: &Path,
+    (prior, current, commits): (Option<&Prior>, &MeasuredRun, &[Commit]),
+    checked: bool,
+    (diagnostics, notes): (&mut Vec<String>, &mut Vec<String>),
+) -> bool {
+    let Some(directory) = continuation["history_out"].as_str().map(PathBuf::from) else {
+        return false;
+    };
+    if continuation["base"] != true || !checked || !report::measured(&current.run) {
+        return false;
+    }
+    if commits.is_empty() {
+        diagnostics.push(format!(
+            "no {} saved: the base branch's commits cannot be read from this checkout; check out full history",
+            file::PACK
+        ));
+        return false;
+    }
+    let gathered: Vec<MeasuredRun> =
+        saved_document(&state_directory.join(file::GATHERED)).unwrap_or_default();
+    let (packed, off_branch) = match history::pack(prior, gathered, current, commits) {
+        Ok(packed) => packed,
+        Err(reason) => {
+            diagnostics.push(format!("no {} saved: {reason}", file::PACK));
+            return false;
+        }
+    };
+    if off_branch > 0 {
+        diagnostics.push(format!(
+            "{off_branch} saved run(s) left out of {}: their commits are not on the base branch's first parents",
+            file::PACK
+        ));
+    }
+    // Written as onebudgetspec measured it against the reader's limit: compact, never pretty.
+    let written = serde_json::to_vec(&packed.history)
+        .map_err(|error| Failure::output(format!("cannot encode {}: {error}", file::PACK)))
+        .and_then(|bytes| state::write_bytes(&directory.join(file::PACK), &bytes));
+    if let Err(failure) = written {
+        diagnostics.push(format!("no {} saved: {failure}", file::PACK));
+        return false;
+    }
+    diagnostics.extend(packed.notes.iter().cloned());
+    notes.extend(packed.notes);
+    true
+}
+
+/// Save the run now holding its own commands' verdicts, and its comparison input judged again.
+fn save_own_verdicts(
+    out: &Path,
+    continuation: &Value,
+    current: &MeasuredRun,
+    (commits, prior): (&[Commit], Option<&(Vec<u8>, Prior)>),
+) -> Result<(), Failure> {
+    carry_into_rolling(out, &current.run)?;
+    state::write_json(&out.join(file::BUDGET_RUN), current)?;
+    let history = history::base_history(
+        &current.run.repository,
+        &current.run.base_ref,
+        commits.to_vec(),
+        prior,
+    );
+    let shown = report::without_omitted(current, &strings(&continuation["omit_labels"]));
+    let judged = report::judged_input(&shown, &history)?;
+    state::write_json(&out.join(file::INPUT), &judged.input)
 }
 
 fn apply_reasons(current: &mut BudgetRun, reasons: Vec<(String, String)>) {
@@ -217,20 +319,24 @@ fn judge_own(
     core_cli: &Path,
     wiring: &proxy::Wiring,
     own: &OwnInputs,
-    current: &mut BudgetRun,
+    measured: &mut MeasuredRun,
     deny_credentials: bool,
     log: Option<&JobLog>,
 ) -> Option<(i32, String)> {
     let ids: BTreeSet<&str> = own.iter().map(|(id, _)| id.as_str()).collect();
-    let checked = report::check_partitioned(
+    let checked = rows::check_partitioned(
         core_cli,
         wiring,
-        &current.catalog,
+        &measured.run.catalog,
         &ids,
-        &current.enforcement_exclude_labels,
+        &measured.run.enforcement_exclude_labels,
         deny_credentials,
         log.map(|log| (log, "budgets reading this job's own telemetry")),
     );
+    for (file, id, extras) in checked.extras {
+        measured.set_extras(&file, &id, extras);
+    }
+    let current = &mut measured.run;
     current
         .unavailable
         .retain(|row| !ids.contains(row.id.as_str()));
@@ -250,14 +356,14 @@ fn judge_own(
 fn post_comment(
     wiring: &proxy::Wiring,
     to: &Destination,
-    compared: &ComparisonReport,
+    compared: &MeasuredComparison,
     diagnostics: &mut Vec<String>,
     continuation: &mut Value,
     render_start: f64,
 ) {
     let mut report = compared.clone();
-    report.diagnostics.extend_from_slice(diagnostics);
-    let body = render_markdown(&report);
+    report.report.diagnostics.extend_from_slice(diagnostics);
+    let body = measured::render_markdown(&report);
     let post_start = report::now();
     continuation["phases"]["render"] = (post_start - render_start).into();
     let delivered = report::deliver(wiring, to, &report, body);
@@ -270,8 +376,11 @@ fn post_comment(
     continuation["phases"]["delivery"] = (report::now() - post_start).into();
 }
 
-/// A saved list of strings, none when absent.
+/// A saved list of strings, or one string, none when absent.
 fn strings(saved: &Value) -> Vec<String> {
+    if let Some(one) = saved.as_str() {
+        return vec![one.to_owned()];
+    }
     saved
         .as_array()
         .map(|items| {

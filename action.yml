@@ -24,6 +24,21 @@ inputs:
     description: Name of the artifact holding the results and the rolling history.
     required: false
     default: budget-results
+  history-artifact-name:
+    description: >-
+      Name of the artifact each base push saves budget-history.json in: the compact history of
+      up to 200 base commits that every later pull request reads its baseline from. A pull
+      request never saves one.
+    required: false
+    default: budget-history
+  collect-only:
+    description: >-
+      true runs no budget command and fails on no budget: each row is what this run's other jobs
+      saved with check --save-results and uploaded under saved-results-artifacts, or on a base
+      push the merged pull request's figures. A budget nobody measured is named, with its reason,
+      and no result is saved for it.
+    required: false
+    default: "false"
   enforcement-exclude-labels:
     description: >-
       Labels whose budgets are report-only, separated by commas or newlines: each still runs once and
@@ -68,6 +83,8 @@ runs:
         BUDGET_FILES: ${{ inputs.budget-files }}
         LABELS: ${{ inputs.labels }}
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        HISTORY_ARTIFACT_NAME: ${{ inputs.history-artifact-name }}
+        COLLECT_ONLY: ${{ inputs.collect-only }}
         ENFORCEMENT_EXCLUDE_LABELS: ${{ inputs.enforcement-exclude-labels }}
         SAVED_RESULTS_ARTIFACTS: ${{ inputs.saved-results-artifacts }}
         SAVED_RESULTS_DOWNLOAD: ${{ steps.saved-results.outcome }}
@@ -109,6 +126,15 @@ runs:
       with:
         name: ${{ inputs.artifact-name }}
         path: ${{ steps.report.outputs.out }}
+        if-no-files-found: warn
+    - name: Save the base history
+      id: history-upload
+      if: always() && steps.finish.outputs.history-upload == 'true'
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.history-artifact-name }}
+        path: ${{ steps.report.outputs.history-out }}
         if-no-files-found: warn
     - name: Conclude with the ordinary budget verdict
       if: always()

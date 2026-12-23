@@ -7,7 +7,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use globset::{GlobBuilder, GlobSetBuilder};
-use onebudgetspec_core::{ListReport, ListedBudget};
+use onebudgetspec_core::ListReport;
+use onebudgetspec_core::ListedBudget;
+use onebudgetspec_core::measured::MeasuredList;
 
 use crate::state::Failure;
 use crate::tools;
@@ -50,7 +52,9 @@ pub fn carries_any(labels: &[String], selected: &[String]) -> bool {
     labels.iter().any(|label| selected.contains(label))
 }
 
-/// The production budgets files `patterns` match, relative to the checkout.
+/// The production budgets files `patterns` match, relative to the checkout: every
+/// `budgets.yaml` onebudgetspec's own discovery finds there, honouring `.gitignore`, and any
+/// other file a pattern names outright.
 pub fn discover(patterns: &[String]) -> Result<Vec<String>, Failure> {
     let mut set = GlobSetBuilder::new();
     for pattern in patterns {
@@ -67,37 +71,40 @@ pub fn discover(patterns: &[String]) -> Result<Vec<String>, Failure> {
     let set = set
         .build()
         .map_err(|error| Failure::invalid(format!("--budget-files: {error}")))?;
-    let listed = Command::new("git")
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ])
-        .output()
-        .map_err(|error| Failure::invalid(format!("cannot run git: {error}; install git")))?;
-    if !listed.status.success() {
-        return Err(Failure::invalid(format!(
-            "git cannot list this directory: {}; run inside a checkout",
-            String::from_utf8_lossy(&listed.stderr).trim()
-        )));
-    }
-    let mut files: Vec<String> = String::from_utf8_lossy(&listed.stdout)
-        .split('\0')
-        .filter(|file| !file.is_empty() && set.is_match(file) && Path::new(file).is_file())
+    crate::checkout::head().map_err(|reason| {
+        Failure::invalid(format!(
+            "this directory is not a checkout ({reason}); run inside a checkout"
+        ))
+    })?;
+    let found = onebudgetspec_core::discover(&[PathBuf::from(".")], true).map_err(|error| {
+        Failure::invalid(format!(
+            "cannot search this directory for budgets files: {error}; run inside a checkout"
+        ))
+    })?;
+    let named = patterns
+        .iter()
+        .filter(|pattern| !pattern.contains(['*', '?', '[', '{']))
+        .filter(|pattern| Path::new(pattern.as_str()).is_file())
+        .cloned();
+    let mut files: Vec<String> = found
+        .into_iter()
+        .map(|file| file.display)
+        .filter(|file| set.is_match(file))
+        .chain(named)
         .filter(|file| !file.split('/').any(|part| EXCLUDED_TREES.contains(&part)))
-        .map(str::to_owned)
         .collect();
     files.sort();
     files.dedup();
     Ok(files)
 }
 
-/// The complete catalog of `files`, through ordinary `list`.
-pub fn list(core: &Path, files: &[String]) -> Result<Vec<ListedBudget>, Failure> {
+/// The complete catalog of `files`, through ordinary `list`, with each budget's own additions.
+pub fn list(core: &Path, files: &[String]) -> Result<MeasuredList, Failure> {
     if files.is_empty() {
-        return Ok(Vec::new());
+        return Ok(MeasuredList::new(ListReport {
+            schema_version: 1,
+            budgets: Vec::new(),
+        }));
     }
     let output = tools::capture(
         Command::new(core).args(["list", "--json"]).args(files),
@@ -109,10 +116,9 @@ pub fn list(core: &Path, files: &[String]) -> Result<Vec<ListedBudget>, Failure>
             String::from_utf8_lossy(&output.stderr).trim()
         )));
     }
-    let report: ListReport = serde_json::from_slice(&output.stdout).map_err(|error| {
+    serde_json::from_slice(&output.stdout).map_err(|error| {
         Failure::invalid(format!("onebudgetspec list answered unreadably: {error}"))
-    })?;
-    Ok(report.budgets)
+    })
 }
 
 /// Decide `budget`'s part in this run from its argv and what this runner holds.
