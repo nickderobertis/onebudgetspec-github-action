@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use onebudgetspec_core::ListedBudget;
 use onebudgetspec_core::comparison::{BudgetRun, RollingHistory, validate_history};
 use onebudgetspec_core::delivery::{DeliveryResult, HistoricalFlag, PublishRequest};
-use onebudgetspec_core::history::{BaseHistory, Commit, PACK_LIMIT_BYTES, SavedRuns};
+use onebudgetspec_core::history::{BaseHistory, Commit, PACK_LIMIT_BYTES};
 use onebudgetspec_core::measured::{
     self, MeasuredComparison, MeasuredInput, MeasuredList, MeasuredRun,
 };
@@ -332,12 +332,7 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
         &mut phases,
         log,
     );
-    current.analysis = settings::project().unwrap_or_else(|reason| {
-        diagnostics.push(format!(
-            "the project file's settings are not saved: {reason}"
-        ));
-        None
-    });
+    current.analysis = settings::project().map_err(|reason| refused_settings(&reason))?;
 
     let phase_start = now();
     let read = read_and_fill(
@@ -373,7 +368,7 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
         read.commits.clone(),
         read.prior.as_ref(),
     );
-    let judged = judged_input(&without_omitted(&current, &config.omitted), history);
+    let judged = judged_input(&without_omitted(&current, &config.omitted), &history)?;
     diagnostics.extend(judged.comment_line.clone());
     compare_and_save(&core_cli, args, &judged.input, &diagnostics, &mut phases)?;
 
@@ -386,7 +381,7 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
         invocation: (invocation_exit, invocation_reason.as_deref()),
         read: &read,
         rolling: rolling_decision,
-        settings_line: judged.log_line.as_deref(),
+        settings_line: Some(&judged.log_line),
     }
     .to_json();
     state::write_json(&state_directory.join(file::CONTINUATION), &continuation)?;
@@ -536,38 +531,29 @@ fn reset_history_out(directory: &Path) -> Result<(), Failure> {
 pub struct Judged {
     /// The input.
     pub input: MeasuredInput,
-    /// The settings in force, for the job log; none when they were refused.
-    pub log_line: Option<String>,
-    /// For the comment: the settings in force when any is not the default, or why none were.
+    /// The settings in force, for the job log.
+    pub log_line: String,
+    /// For the comment: the settings in force, when any is not the default.
     pub comment_line: Option<String>,
 }
 
 /// `current`'s comparison input, judged by the one definition of worse over everything this run
-/// has of the base history, under the settings in force here.
-pub fn judged_input(current: &MeasuredRun, history: BaseHistory) -> Judged {
-    match settings::for_result(current) {
-        Ok(in_force) => Judged {
-            input: MeasuredInput::from_history_with(current.clone(), &history, &in_force.analysis),
-            log_line: Some(in_force.log_line()),
-            comment_line: in_force.comment_line(),
-        },
-        Err(reason) => {
-            let unjudged = BaseHistory::new(history.base, SavedRuns::new());
-            let mut input = MeasuredInput::from_history_with(
-                current.clone(),
-                &unjudged,
-                &onebudgetspec_core::config::Analysis::default(),
-            );
-            input.analysis = None;
-            Judged {
-                input,
-                log_line: None,
-                comment_line: Some(format!(
-                    "no change is judged against the base history: the settings are refused: {reason}"
-                )),
-            }
-        }
-    }
+/// has of the base history, under the settings in force here. Settings onebudgetspec refuses are
+/// the ordinary refusal of an invalid configuration, as its own commands give it.
+pub fn judged_input(current: &MeasuredRun, history: &BaseHistory) -> Result<Judged, Failure> {
+    let in_force = settings::for_result(current).map_err(|reason| refused_settings(&reason))?;
+    Ok(Judged {
+        input: MeasuredInput::from_history_with(current.clone(), history, &in_force.analysis),
+        log_line: in_force.log_line(),
+        comment_line: in_force.comment_line(),
+    })
+}
+
+/// Settings onebudgetspec refused, as the exit-2 refusal of an invalid configuration.
+pub fn refused_settings(reason: &str) -> Failure {
+    Failure::invalid(format!(
+        "onebudgetspec refused the settings: {reason}; fix or remove that setting, then re-run"
+    ))
 }
 
 /// Where this run's one comment goes, if it posts one.

@@ -277,7 +277,7 @@ fn save_own_verdicts(
         prior,
     );
     let shown = report::without_omitted(current, &strings(&continuation["omit_labels"]));
-    let judged = report::judged_input(&shown, history);
+    let judged = report::judged_input(&shown, &history)?;
     state::write_json(&out.join(file::INPUT), &judged.input)
 }
 

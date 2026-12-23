@@ -761,6 +761,63 @@ class Scale(History):
         listed = self.released('history', 'list', '--unit', harness.REPOSITORY, '--json', '--limit', '1')
         self.assertEqual(len(listed['rows']), 1)
 
+
+class Direct(History):
+    """The direct tool takes the same new flags, and refuses what cannot work."""
+
+    def report(self, tools, *arguments, mode='base'):
+        """The installed driver's `report` for a base push, or another `mode`, reading the saved
+        history `none`."""
+        return harness.bounded_run(
+            [str(tools / 'onebudgetspec-github-action'), 'report', '--repo', harness.REPOSITORY, '--base-ref', 'main',
+             '--mode', mode, '--saved-history', str(self.home / 'none'), *arguments],
+            cwd=self.repository.path, capture_output=True, text=True,
+            env={**action_journeys.clean_environment(), 'JOURNEY_COUNTS': str(self.counts),
+                 'PATH': f'{tools}:{os.environ["PATH"]}'})
+
+    def test_history_out_receives_the_compact_file_and_bad_flags_are_refused(self):
+        self.figures(steady=10)
+        tools = self.push().temp / 'onebudgetspec-action/tools'
+        self.repository.commit('a local commit')
+        history = self.home / 'history'
+        saved = self.report(tools, '--out', str(self.home / 'out'), '--history-out', str(history))
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        pack = json.loads((history / PACK).read_text())
+        self.assertEqual(self.held(pack), [self.repository.git('rev-parse', 'HEAD')])
+        self.assertNotIn(PACK, os.listdir(self.home / 'out'))
+        # Without --history-out a base run saves no compact file, and an earlier one is never left.
+        bare = self.report(tools, '--out', str(self.home / 'bare'))
+        self.assertEqual(bare.returncode, 0, bare.stderr)
+        self.assertFalse(list((self.home / 'bare').rglob(PACK)))
+        (history / PACK).write_text('stale')
+        read_only = self.report(tools, '--out', str(self.home / 'again'), '--history-out', str(history), mode='read-only')
+        self.assertEqual(read_only.returncode, 0, read_only.stderr)
+        self.assertFalse((history / PACK).exists(), 'a run that saves none leaves no earlier one to upload')
+        blocked = self.home / 'blocked'
+        blocked.write_text('a file, not a directory')
+        answer = self.report(tools, '--out', str(self.home / 'o1'), '--history-out', str(blocked))
+        self.assertEqual(answer.returncode, 1)
+        self.assertIn('choose a writable --history-out', answer.stderr)
+        for arguments, said in ((['--history-artifact-name', 'budget-results'], 'must differ from --artifact-name'),
+                                (['--history-artifact-name', ' '], '--history-artifact-name must not be blank'),
+                                (['--collect-only', 'perhaps'], 'unsupported arguments')):
+            answer = self.report(tools, '--out', str(self.home / 'o2'), *arguments)
+            self.assertEqual(answer.returncode, 2, arguments)
+            self.assertIn(said, answer.stderr)
+        self.assertEqual(self.executed(), ['steady'] * 4, 'only the runs that were not refused measured')
+
+    def test_settings_onebudgetspec_refuses_are_the_ordinary_refusal(self):
+        # As onebudgetspec's own commands refuse them: nothing is measured or judged, and exit 2.
+        self.repository.write('onebudgetspec.yaml', 'analysis:\n  confidence: 2\n')
+        self.figures(steady=10)
+        job = self.base(self.repository.commit('an invalid project file'))
+        self.assertEqual(job.exit_code, 2, job.stdout)
+        [line] = job.logs[CONCLUDE_STEP].splitlines()
+        self.assertTrue(line.startswith('No budget verdict: the report stopped: '), line)
+        self.assertIn('analysis.confidence', line)
+        self.assertEqual(self.executed(), [])
+        self.assertIsNone(self.pack(job))
+
 V041 = Path(__file__).resolve().parent / 'fixtures/v0.4.1'
 
 
