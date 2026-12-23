@@ -653,6 +653,110 @@ class Handed(History):
         self.assertIn('nobody', [run['id'] for run in pushed.saved('budget-run.json')['unavailable']])
 
 
+
+# What onebudgetspec reads one saved file up to, and what it writes the compact file toward.
+READER_LIMIT = 64_000_000
+# The phrase for each kind of thing a compact file counts in `dropped`, as `pack_append` says it.
+LEFT_OUT = {
+    'links': r'the links of (\d+) results? in the oldest runs',
+    'runs': r'the (\d+ )?oldest runs?, whose results joined the earlier history',
+    'steps': r'(\d+) older steps? of budgets that are not worse',
+    'budgets': r'the earlier history of (\d+) budgets? that (?:is|are) (?:not|still) worse',
+}
+
+
+class Scale(History):
+    """A base history at thousands of budgets stays readable, and says what it left out."""
+
+    def scaled(self, budgets, link_bytes=0):
+        """`budgets` budgets only a test job's tool can measure, 199 base commits, and the compact
+        file a base branch of that size saved at the last of them, its runs measuring every budget."""
+        self.repository.write('budgets.yaml', budgets_yaml([
+            (f'budget-{index:05}', ['tool-a-test-job-has'], {'threshold': 1000}) for index in range(budgets)]))
+        for index in range(199):
+            self.repository.commit(f'base {index}')
+        log = self.repository.git('log', '--first-parent', '--reverse', '--format=%H%x1f%s%x1f%an%x1f%cI', 'main')
+        commits = [dict(zip(('sha', 'summary', 'author', 'committed_at'), line.split('\x1f'))) for line in log.splitlines()]
+        previous = self.home / 'previous.json'
+        request = {'repository': harness.REPOSITORY, 'base_ref': 'main', 'budgets': budgets, 'link_bytes': link_bytes,
+                   'last_run': 1399, 'output': str(previous), 'commits': commits}
+        writer = os.environ.get('JOURNEY_PACK') or str(harness.ROOT / 'target/debug/journey-pack')
+        written = subprocess.run([writer], input=json.dumps(request), capture_output=True, text=True, timeout=900, check=False)
+        self.assertEqual(written.returncode, 0, written.stderr)
+        self.assertLess(int(written.stdout), READER_LIMIT, 'a reader takes the file before')
+        self.host.add_run(1399, commits[-1]['sha'], minute=1399)
+        self.host.attach(1399, HISTORY, zipped({PACK: previous.read_bytes()}))
+        return commits[-1]['sha']
+
+    def handed(self, budgets, value, link_bytes=0):
+        """Every budget's figure as a test job of the run saved it."""
+        results = []
+        for index in range(budgets):
+            result = check_result(f'budget-{index:05}', value, threshold=1000)
+            if link_bytes:
+                result['link'] = {'url': f'https://ci.example/handed/{index}/' + 'y' * link_bytes, 'label': 'run'}
+            results.append(result)
+        return {'budget-check-results-test': {'test.json': check_report(*results)}}
+
+    def merged(self, base, budgets, value, link_bytes=0):
+        """A pull request collecting its test job's figures, squashed onto main: its job and the merge."""
+        self.repository.git('checkout', '--quiet', '-b', 'feature')
+        head = self.repository.commit('a change')
+        pull = Collect.collect(self, head, base, self.handed(budgets, value, link_bytes))
+        self.assertEqual(pull.exit_code, 0, pull.stdout)
+        self.repository.git('checkout', '--quiet', 'main')
+        self.repository.git('merge', '--quiet', '--squash', 'feature')
+        merge = self.repository.commit('squash')
+        self.host.merge_pull_request(merge, head)
+        return pull, merge
+
+    def test_five_thousand_budgets_keep_a_readable_history_and_a_baseline(self):
+        base = self.scaled(5000)
+        pull, merge = self.merged(base, 5000, 10.1)
+        # The pull request read its baseline from the 199-commit file.
+        judged = pull.saved('comparison-report.json')['analysis']['budgets']
+        self.assertEqual(len(judged), 5000)
+        self.assertEqual({budget['baseline']['measurements'] for budget in judged}, {199})
+        self.assertEqual(pull.rows()['budget-00000']['baseline_n'], 20)
+        pushed = self.job('push', merge, inputs=example_inputs())
+        self.assertEqual(pushed.exit_code, 0, pushed.stdout)
+        files = self.host.artifact_files(pushed.run_id, HISTORY)
+        self.assertLess(len(files[PACK]), READER_LIMIT)
+        pack = json.loads(files[PACK])
+        self.assertEqual(len(pack['runs']), 200)
+        self.assertEqual(self.held(pack)[-1], merge)
+        self.assertNotIn('dropped', pack)
+        # The 20-commit file would pass what a reader reads, so it is left out, and said so.
+        self.assertNotIn('rolling-history.json', self.host.artifact_files(pushed.run_id))
+        self.assertRegex(section(pushed.markdown(), 'details'),
+                         r'rolling-history.json left out: at \d+ bytes it would pass the 64000000 bytes a reader reads')
+        # The released command line reads it, and the next pull request takes its baseline from it.
+        listed = self.released('history', 'list', '--unit', harness.REPOSITORY, '--json', '--limit', '3')
+        self.assertEqual(len(listed['rows']), 3)
+        self.repository.git('checkout', '--quiet', '-b', 'next')
+        later = Collect.collect(self, self.repository.commit('the next change'), merge, self.handed(5000, 10.0))
+        self.assertEqual({budget['baseline']['measurements'] for budget in
+                          later.saved('comparison-report.json')['analysis']['budgets']}, {200})
+
+    def test_a_compact_file_that_must_leave_something_out_says_what_and_still_reads(self):
+        base = self.scaled(1000, link_bytes=232)
+        _, merge = self.merged(base, 1000, 10.1, link_bytes=2000)
+        pushed = self.job('push', merge, inputs=example_inputs())
+        self.assertEqual(pushed.exit_code, 0, pushed.stdout)
+        pack = json.loads(self.host.artifact_files(pushed.run_id, HISTORY)[PACK])
+        dropped = {kind: count for kind, count in pack['dropped'].items() if count}
+        self.assertTrue(dropped, 'the file had to leave something out')
+        # The job log names each kind it left out with its number, as the saved file counts them.
+        lines = [line for line in pushed.logs[CONCLUDE_STEP].splitlines() if line.startswith('Left out for size: ')]
+        self.assertEqual(len(lines), len(dropped), lines)
+        for kind, count in dropped.items():
+            [line] = [line for line in lines if re.search(LEFT_OUT[kind], line)]
+            said = re.search(LEFT_OUT[kind], line)[1]
+            self.assertEqual(int(said) if said and said.strip() else 1, count, line)
+        self.assertIn(lines[0], pushed.markdown())
+        listed = self.released('history', 'list', '--unit', harness.REPOSITORY, '--json', '--limit', '1')
+        self.assertEqual(len(listed['rows']), 1)
+
 V041 = Path(__file__).resolve().parent / 'fixtures/v0.4.1'
 
 

@@ -6,12 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+chrono.workspace = true
+onebudgetspec-core.workspace = true
+serde_json.workspace = true
+
 [dev-dependencies]
 assert_cmd.workspace = true
-onebudgetspec-core.workspace = true
 predicates = "3"
 tempfile.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

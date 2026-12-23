@@ -7,10 +7,12 @@ use std::path::Path;
 
 use onebudgetspec_core::comparison::{BudgetRun, RollingHistory, validate_history};
 use onebudgetspec_core::history::{
-    Base, BaseHistory, Commit, HistoryPack, PACK_LIMIT_BYTES, PACK_RUNS, Packed, SavedRuns,
-    pack_append,
+    Base, BaseHistory, Commit, HistoryPack, PACK_FILE, PACK_LIMIT_BYTES, PACK_RUNS, Packed,
+    SavedRuns, pack_append,
 };
 use onebudgetspec_core::measured::MeasuredRun;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::host::{NamedArtifact, Reader};
 use crate::merged::{self, Listing};
@@ -24,36 +26,64 @@ pub const EXTRA_REQUESTS: u32 = 10;
 
 /// The file before, as read.
 pub enum Prior {
-    /// A compact history.
-    Pack(Box<HistoryPack>),
+    /// A compact history, and the commits it holds a run of.
+    Pack(Box<HistoryPack>, Vec<String>),
     /// A 20-commit file.
     Rolling(RollingHistory),
+}
+
+/// What tells the two files apart: only the compact one carries earlier history.
+#[derive(Deserialize)]
+struct Kind {
+    #[serde(default)]
+    carried: Option<IgnoredAny>,
+}
+
+/// Of a compact file, which commit each run is of, read without expanding a run: at thousands
+/// of budgets every run holds thousands of results.
+#[derive(Deserialize)]
+struct RunCommits {
+    commits: Vec<Sha>,
+    runs: Vec<RunCommit>,
+}
+
+#[derive(Deserialize)]
+struct Sha {
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct RunCommit {
+    commit: usize,
 }
 
 impl Prior {
     /// Read the saved file `bytes`, whichever of the two it is.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
-        let probe: serde_json::Value =
+        let kind: Kind =
             serde_json::from_slice(bytes).map_err(|error| format!("not JSON: {error}"))?;
-        if probe.get("carried").is_some() {
-            serde_json::from_slice(bytes)
-                .map(|pack| Self::Pack(Box::new(pack)))
-                .map_err(|error| format!("invalid compact history: {error}"))
-        } else {
-            serde_json::from_value(probe)
+        if kind.carried.is_none() {
+            return serde_json::from_slice(bytes)
                 .map(Self::Rolling)
-                .map_err(|error| format!("invalid rolling history: {error}"))
+                .map_err(|error| format!("invalid rolling history: {error}"));
         }
+        let pack: HistoryPack = serde_json::from_slice(bytes)
+            .map_err(|error| format!("invalid compact history: {error}"))?;
+        let listed: RunCommits = serde_json::from_slice(bytes)
+            .map_err(|error| format!("invalid compact history: {error}"))?;
+        let held = listed
+            .runs
+            .iter()
+            .filter_map(|run| listed.commits.get(run.commit))
+            .map(|commit| commit.sha.clone())
+            .collect();
+        Ok(Self::Pack(Box::new(pack), held))
     }
 
     /// The commits it holds a run of.
     fn held(&self) -> HashSet<String> {
         match self {
-            Self::Pack(pack) => pack
-                .runs()
-                .into_iter()
-                .map(|run| run.run.head_sha)
-                .collect(),
+            Self::Pack(_, held) => held.iter().cloned().collect(),
             Self::Rolling(rolling) => rolling
                 .runs
                 .iter()
@@ -63,17 +93,20 @@ impl Prior {
     }
 }
 
-/// Everything a reader has of the base history at `base_sha`: the branch's commits from the
-/// checkout and the saved file before, named as the artifact holds it.
+/// Everything a reader has of the base history: the branch's commits from the checkout and the
+/// saved file before, named as the artifact holds it.
 pub fn base_history(
     repository: &str,
     base_ref: &str,
     commits: Vec<Commit>,
-    prior: Option<(&str, &[u8])>,
+    prior: Option<&(Vec<u8>, Prior)>,
 ) -> BaseHistory {
     let mut saved = SavedRuns::new();
-    if let Some((name, bytes)) = prior {
-        saved.read(name, bytes);
+    match prior {
+        // Already read and checked: reading its bytes again would cost a whole parse at scale.
+        Some((_, Prior::Pack(pack, _))) => saved.add_pack(PACK_FILE, pack.as_ref().clone()),
+        Some((bytes, Prior::Rolling(_))) => saved.read(file::ROLLING, bytes),
+        None => {}
     }
     BaseHistory::new(Base::new(repository, base_ref, commits), saved)
 }
@@ -324,7 +357,7 @@ fn older_files(
 pub fn rolling(prior: Option<&Prior>, current: &BudgetRun) -> Result<RollingHistory, String> {
     let mut runs: Vec<BudgetRun> = prior
         .map(|prior| match prior {
-            Prior::Pack(pack) => {
+            Prior::Pack(pack, _) => {
                 let held = pack.len();
                 (held.saturating_sub(ROLLING_COMMITS)..held)
                     .filter_map(|index| pack.run(index))
@@ -359,7 +392,7 @@ pub fn pack(
 ) -> Result<(Packed, usize), String> {
     let on_branch: HashSet<&str> = commits.iter().map(|commit| commit.sha.as_str()).collect();
     let (previous, mut runs) = match prior {
-        Some(Prior::Pack(pack)) => (Some(pack.as_ref()), Vec::new()),
+        Some(Prior::Pack(pack, _)) => (Some(pack.as_ref()), Vec::new()),
         Some(Prior::Rolling(rolling)) => (
             None,
             rolling.runs.iter().cloned().map(MeasuredRun::new).collect(),

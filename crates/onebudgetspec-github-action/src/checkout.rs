@@ -16,13 +16,13 @@ pub fn head() -> Result<String, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Whether `ancestor` is reachable from `descendant`; a commit the checkout does not hold is
-/// reachable from nothing.
-pub fn is_ancestor(ancestor: &str, descendant: &str) -> bool {
-    let (Some(ancestor), Some(descendant)) = (local(ancestor), local(descendant)) else {
-        return false;
-    };
-    history::is_ancestor(Path::new(HERE), &ancestor, &descendant).unwrap_or(false)
+/// Every commit reachable from `tip`, itself included, in one read: proving a whole saved history
+/// commit by commit would start several processes for each.
+pub fn ancestors(tip: &str) -> Result<std::collections::HashSet<String>, String> {
+    let tip = local(tip).ok_or_else(|| format!("the checkout holds no commit {tip}"))?;
+    history::log(Path::new(HERE), None, &tip, false)
+        .map(|commits| commits.into_iter().map(|commit| commit.id.0).collect())
+        .map_err(|error| error.to_string())
 }
 
 fn local(text: &str) -> Option<onevcs::Sha> {

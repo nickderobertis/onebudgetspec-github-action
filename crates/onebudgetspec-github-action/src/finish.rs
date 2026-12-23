@@ -248,7 +248,11 @@ fn save_pack(
             file::PACK
         ));
     }
-    if let Err(failure) = state::write_json(&directory.join(file::PACK), &packed.history) {
+    // Written as onebudgetspec measured it against the reader's limit: compact, never pretty.
+    let written = serde_json::to_vec(&packed.history)
+        .map_err(|error| Failure::output(format!("cannot encode {}: {error}", file::PACK)))
+        .and_then(|bytes| state::write_bytes(&directory.join(file::PACK), &bytes));
+    if let Err(failure) = written {
         diagnostics.push(format!("no {} saved: {failure}", file::PACK));
         return false;
     }
@@ -270,7 +274,7 @@ fn save_own_verdicts(
         &current.run.repository,
         &current.run.base_ref,
         commits.to_vec(),
-        prior.map(report::named),
+        prior,
     );
     let shown = report::without_omitted(current, &strings(&continuation["omit_labels"]));
     let judged = report::judged_input(&shown, history);

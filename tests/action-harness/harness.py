@@ -54,16 +54,17 @@ MAX_COMMAND_PROCESSES = 64
 MAX_COMMAND_SECONDS = 300
 
 
-def bounded_run(arguments, merged=False, **options):
-    """`subprocess.run`, in its own process group, ended whole if it passes either limit. `merged`
-    writes stderr into stdout in the order it arrives, as a runner's step log shows it."""
+def bounded_run(arguments, merged=False, seconds=MAX_COMMAND_SECONDS, **options):
+    """`subprocess.run`, in its own process group, ended whole if it passes either limit, `seconds`
+    for one whose work is known to take longer. `merged` writes stderr into stdout in the order it
+    arrives, as a runner's step log shows it."""
     options.pop('capture_output', None)
     options.pop('check', None)
     text = options.pop('text', False)
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         process = subprocess.Popen(arguments, stdout=stdout, stderr=subprocess.STDOUT if merged else stderr,
                                    start_new_session=True, **options)
-        deadline = time.monotonic() + MAX_COMMAND_SECONDS
+        deadline = time.monotonic() + seconds
         while process.poll() is None:
             members = subprocess.run(['ps', '-A', '-o', 'pgid='], capture_output=True, text=True, check=False)
             count = members.stdout.split().count(str(process.pid))
@@ -687,12 +688,13 @@ class Job:
 
     def __init__(self, host, repository, event_name, sha, event=None, inputs=None, run_id=1, attempt=1,
                  ref_name='main', ref_type='branch', base_ref='', environment=None, register=True, action_path=None,
-                 before_run=None, workflow=WORKFLOW):
+                 before_run=None, workflow=WORKFLOW, seconds=MAX_COMMAND_SECONDS):
         self.host, self.repository = host, repository
         self.event_name, self.sha = event_name, sha
         self.run_id, self.attempt = run_id, attempt
         self.register = register
         self.workflow = workflow
+        self.seconds = seconds
         self.inputs = inputs or {}
         self.environment = environment or {}
         self.temporary = tempfile.TemporaryDirectory()
@@ -818,7 +820,8 @@ class Job:
             environment[key] = expression.substitute(value)
         result = bounded_run(
             ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', expression.substitute(step['run'])],
-            cwd=self.repository.path, env=environment, capture_output=True, text=True, check=False, merged=True)
+            cwd=self.repository.path, env=environment, capture_output=True, text=True, check=False, merged=True,
+            seconds=self.seconds)
         self.stdout += result.stdout
         self.logs[step['name']] = result.stdout
         outputs = {}

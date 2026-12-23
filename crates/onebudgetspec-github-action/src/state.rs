@@ -79,9 +79,10 @@ pub fn read_json(path: &Path) -> Result<Value, Failure> {
         .map_err(|error| Failure::output(format!("{} is not JSON: {error}", path.display())))
 }
 
-/// Save `value` as JSON.
+/// Save `value` as compact JSON: at thousands of budgets the saved files run to tens of
+/// megabytes, which indentation would nearly double for every reader and upload.
 pub fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), Failure> {
-    let bytes = serde_json::to_vec_pretty(value)
+    let bytes = serde_json::to_vec(value)
         .map_err(|error| Failure::output(format!("cannot encode {}: {error}", path.display())))?;
     write_bytes(path, &bytes)
 }

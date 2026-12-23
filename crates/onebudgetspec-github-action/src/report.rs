@@ -371,7 +371,7 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
         &args.repo,
         &args.base_ref,
         read.commits.clone(),
-        read.prior.as_ref().map(named),
+        read.prior.as_ref(),
     );
     let judged = judged_input(&without_omitted(&current, &config.omitted), history);
     diagnostics.extend(judged.comment_line.clone());
@@ -530,15 +530,6 @@ fn reset_history_out(directory: &Path) -> Result<(), Failure> {
         }
         _ => Ok(()),
     }
-}
-
-/// The file before as a saved history names it: the file its artifact holds, and its bytes.
-pub fn named(prior: &(Vec<u8>, Prior)) -> (&'static str, &[u8]) {
-    let name = match prior.1 {
-        Prior::Pack(_) => file::PACK,
-        Prior::Rolling(_) => file::ROLLING,
-    };
-    (name, prior.0.as_slice())
 }
 
 /// A comparison input judged, and the lines naming the settings it was judged by.
@@ -816,7 +807,7 @@ fn read_history(
 fn proven(config: &Config<'_>, prior: &Prior) -> Result<(), String> {
     let args = config.args;
     let (repository, base_ref, heads): (&str, &str, Vec<String>) = match prior {
-        Prior::Pack(pack) => (
+        Prior::Pack(pack, _) => (
             pack.repository(),
             pack.base_ref(),
             pack.commits()
@@ -843,10 +834,8 @@ fn proven(config: &Config<'_>, prior: &Prior) -> Result<(), String> {
             args.repo, args.base_ref
         ));
     }
-    match heads
-        .iter()
-        .find(|head| !checkout::is_ancestor(head, &config.base_sha))
-    {
+    let reachable = checkout::ancestors(&config.base_sha)?;
+    match heads.iter().find(|head| !reachable.contains(head.as_str())) {
         Some(head) => Err(format!(
             "embedded commit {head} is not an ancestor of {}",
             config.base_sha
@@ -1009,7 +998,7 @@ pub fn fits_a_reader(
     rolling: RollingHistory,
     diagnostics: &mut Vec<String>,
 ) -> Option<RollingHistory> {
-    let size = serde_json::to_vec_pretty(&rolling).map_or(usize::MAX, |bytes| bytes.len());
+    let size = serde_json::to_vec(&rolling).map_or(usize::MAX, |bytes| bytes.len());
     if size > PACK_LIMIT_BYTES {
         diagnostics.push(format!(
             "{} left out: at {size} bytes it would pass the {PACK_LIMIT_BYTES} bytes a reader reads; {} holds this history",
