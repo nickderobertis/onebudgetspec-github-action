@@ -151,6 +151,28 @@ def real_wheel():
     return wheel
 
 
+def released_core():
+    """The released core command line the action installs, unpacked once from its published wheel."""
+    pinned = dependencies()['CORE_CLI_VERSION']
+    binary = TOOLS / f'core-{pinned}' / 'onebudgetspec'
+    if not binary.is_file():
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        member = f'onebudgetspec_cli-{pinned}.data/scripts/onebudgetspec'
+        binary.write_bytes(zipfile.ZipFile(real_wheel()).read(member))
+        binary.chmod(0o755)
+    return binary
+
+
+def released_provider():
+    """The directory holding the released plugin's history provider, `onebudgetspec-provider`, which
+    the release archive's build installed beside the plugin."""
+    built_archive()
+    directory = TOOLS / f'plugin-{dependencies()["PLUGIN_VERSION"]}' / 'bin'
+    if not (directory / 'onebudgetspec-provider').is_file():
+        raise RuntimeError(f'no onebudgetspec-provider in {directory}; run scripts/build-action-archive.sh')
+    return directory
+
+
 def _action_entry(name, pinned, relative):
     """A real action's entry point, fetched once at its pinned commit."""
     directory = TOOLS / f'{name}-{pinned[0]}'
@@ -213,6 +235,8 @@ class Host:
         self.next_artifact = 1000
         self.pulls = {}
         self.refuse_list_artifacts = False
+        # The repository whose branch `repos/OWNER/NAME/commits` lists, once a journey names it.
+        self.repository = None
         archive = built_archive()
         self.assets = {archive.name: archive.read_bytes()}
         self.assets['SHA256SUMS'] = (
@@ -349,6 +373,8 @@ class Host:
         pulls = re.fullmatch(r'/repos/owner/repo/commits/([^/]+)/pulls', clean)
         if pulls:
             return self.reply(handler, 200, json.dumps(self.pulls.get(pulls[1], [])).encode())
+        if clean == '/repos/owner/repo/commits' and self.repository is not None:
+            return self.reply(handler, 200, json.dumps(self.listed_commits(path)).encode())
         if clean == '/repos/owner/repo/actions/runs':
             return self.reply(handler, 200, json.dumps({'workflow_runs': self.runs_at(path)}).encode())
         if clean == '/repos/owner/repo/actions/artifacts':
@@ -396,6 +422,19 @@ class Host:
             return runs
         runs.sort(key=lambda run: run['created_at'], reverse=True)
         return runs[:int(query.get('per_page', ['30'])[0])]
+
+    def listed_commits(self, path):
+        """A branch's commits as `repos/OWNER/NAME/commits?sha=` lists them, newest first, read from the
+        real repository the journey pushes."""
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        log = self.repository.git('log', '--format=%H%x1f%P%x1f%an%x1f%cI%x1f%s', query.get('sha', ['main'])[0])
+        commits = []
+        for line in log.splitlines():
+            sha, parents, author, date, subject = line.split('\x1f')
+            commits.append({'sha': sha, 'parents': [{'sha': parent} for parent in parents.split()],
+                            'html_url': f'https://github.com/owner/repo/commit/{sha}',
+                            'commit': {'message': subject, 'author': {'name': author}, 'committer': {'date': date}}})
+        return commits
 
     def runs_at(self, path):
         """Every run at one commit, as `actions/runs?head_sha=` answers: newest first, of one event when
