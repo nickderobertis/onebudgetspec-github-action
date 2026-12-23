@@ -12,6 +12,7 @@ use onebudgetspec_core::history::{BaseHistory, Commit, PACK_LIMIT_BYTES};
 use onebudgetspec_core::measured::{
     self, MeasuredComparison, MeasuredInput, MeasuredList, MeasuredRun,
 };
+use onevcs::host_query::RepositorySlug;
 use serde_json::{Value, json};
 
 use crate::catalog;
@@ -85,6 +86,7 @@ pub fn save_report(
 
 struct Config<'a> {
     args: &'a ReportArgs,
+    repository: RepositorySlug,
     head_sha: String,
     base_sha: String,
     excluded: Vec<String>,
@@ -95,13 +97,10 @@ struct Config<'a> {
 impl<'a> Config<'a> {
     fn validated(args: &'a ReportArgs) -> Result<Self, Failure> {
         let invalid = |what: &str| Failure::invalid(format!("{what}; see --help"));
-        let (owner, name) = args
+        let repository: RepositorySlug = args
             .repo
-            .split_once('/')
-            .ok_or_else(|| invalid("--repo must be OWNER/NAME"))?;
-        if owner.is_empty() || name.is_empty() || name.contains('/') {
-            return Err(invalid("--repo must be OWNER/NAME"));
-        }
+            .parse()
+            .map_err(|_| invalid("--repo must be OWNER/NAME"))?;
         if args.attempt == 0 {
             return Err(invalid("--attempt must be positive"));
         }
@@ -164,6 +163,7 @@ impl<'a> Config<'a> {
         let base_sha = args.base_sha.clone().unwrap_or_else(|| head_sha.clone());
         Ok(Self {
             args,
+            repository,
             head_sha,
             base_sha,
             excluded,
@@ -309,7 +309,7 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
     let started_at = args.started_at.unwrap_or_else(now);
     let out = &args.out;
     let (state_directory, wiring) = prepared(args)?;
-    let mut reader = Reader::new(&wiring, &args.repo, &state_directory);
+    let mut reader = Reader::new(&wiring, config.repository.clone(), &state_directory);
     let mut listing = Listing::new(&args.artifact_name);
     let core_cli = tools::locate(tools::CORE)?;
     let files = catalog::discover(&catalog::split_list(&args.budget_files))?;

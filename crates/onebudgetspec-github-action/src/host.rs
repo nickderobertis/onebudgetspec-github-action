@@ -5,12 +5,13 @@
 //! question is asked by a child of this tool, started under the hidden `host-read` verb with
 //! the run's request counter wired in, and its answer comes back as onevcs's own JSON.
 use std::io::{Read, Write};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use onevcs::host_query::{
-    self, ArtifactRequest, CommitRunsRequest, CommitSelector, HostQueryError, MergedChangeRequest,
-    NamedArtifactsRequest, PositiveId, QueryCost,
+    self, ArtifactRequest, CommitRunsRequest, CommitSelector, CommitSha, HostQueryError,
+    MergedChangeRequest, NamedArtifactsRequest, PositiveId, QueryCost, RepositorySlug,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -31,24 +32,24 @@ pub const VERB: &str = "host-read";
 pub enum Query {
     /// The merged change request whose merge commit `commit` is.
     MergedChange {
-        /// `OWNER/NAME`.
-        repository: String,
+        /// The repository.
+        repository: RepositorySlug,
         /// The commit.
-        commit: String,
+        commit: CommitSha,
     },
     /// The runs at `commit` of the given events.
     CommitRuns {
-        /// `OWNER/NAME`.
-        repository: String,
+        /// The repository.
+        repository: RepositorySlug,
         /// The commit.
-        commit: String,
+        commit: CommitSha,
         /// The events kept; every event when empty.
         events: Vec<String>,
     },
     /// Every artifact named `name`, newest first, at most `max_pages` pages.
     NamedArtifacts {
-        /// `OWNER/NAME`.
-        repository: String,
+        /// The repository.
+        repository: RepositorySlug,
         /// The artifact name.
         name: String,
         /// The most pages read.
@@ -56,10 +57,10 @@ pub enum Query {
     },
     /// One artifact's archive, saved at `output`.
     Artifact {
-        /// `OWNER/NAME`.
-        repository: String,
+        /// The repository.
+        repository: RepositorySlug,
         /// The artifact id.
-        id: String,
+        id: NonZeroU64,
         /// Where its ZIP archive is written.
         output: PathBuf,
     },
@@ -76,7 +77,7 @@ struct Refusal {
 /// requests every answer and refusal cost.
 pub struct Reader<'a> {
     wiring: &'a Wiring,
-    repository: String,
+    repository: RepositorySlug,
     scratch: PathBuf,
     /// REST requests sent so far.
     pub requests: u32,
@@ -84,10 +85,10 @@ pub struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     /// `repository`'s host, downloading into `scratch`.
-    pub fn new(wiring: &'a Wiring, repository: &str, scratch: &Path) -> Self {
+    pub fn new(wiring: &'a Wiring, repository: RepositorySlug, scratch: &Path) -> Self {
         Self {
             wiring,
-            repository: repository.to_owned(),
+            repository,
             scratch: scratch.to_path_buf(),
             requests: 0,
         }
@@ -143,7 +144,7 @@ impl<'a> Reader<'a> {
             phase,
             &Query::MergedChange {
                 repository: self.repository.clone(),
-                commit: commit.to_owned(),
+                commit: commit.parse()?,
             },
         )?;
         Ok(answer.change)
@@ -160,7 +161,7 @@ impl<'a> Reader<'a> {
             phase,
             &Query::CommitRuns {
                 repository: self.repository.clone(),
-                commit: commit.to_owned(),
+                commit: commit.parse()?,
                 events: events.iter().map(|event| (*event).to_owned()).collect(),
             },
         )?;
@@ -197,7 +198,9 @@ impl<'a> Reader<'a> {
             phase,
             &Query::Artifact {
                 repository: self.repository.clone(),
-                id: id.to_owned(),
+                id: id
+                    .parse()
+                    .map_err(|_| format!("{id:?} is not an artifact id"))?,
                 output: output.clone(),
             },
         )?;
@@ -292,19 +295,14 @@ enum Asked {
 }
 
 fn asked(query: &Query) -> Result<Value, Asked> {
-    let repo = |repository: &str| repository.parse().map_err(Asked::Invalid);
-    let commit = |sha: &str| sha.parse().map_err(Asked::Invalid);
     let json = |value: Result<Value, serde_json::Error>| {
         value.map_err(|error| Asked::Invalid(error.to_string()))
     };
     match query {
-        Query::MergedChange {
-            repository,
-            commit: sha,
-        } => {
+        Query::MergedChange { repository, commit } => {
             let request = MergedChangeRequest {
-                repo: repo(repository)?,
-                commit: commit(sha)?,
+                repo: repository.clone(),
+                commit: commit.clone(),
             };
             json(serde_json::to_value(
                 host_query::merged_change(&request).map_err(Asked::Refused)?,
@@ -312,12 +310,12 @@ fn asked(query: &Query) -> Result<Value, Asked> {
         }
         Query::CommitRuns {
             repository,
-            commit: sha,
+            commit,
             events,
         } => {
             let request = CommitRunsRequest {
-                repository: repo(repository)?,
-                commit: CommitSelector::Commit(commit(sha)?),
+                repository: repository.clone(),
+                commit: CommitSelector::Commit(commit.clone()),
                 events: events.clone(),
             };
             json(serde_json::to_value(
@@ -330,7 +328,7 @@ fn asked(query: &Query) -> Result<Value, Asked> {
             max_pages,
         } => {
             let request = NamedArtifactsRequest {
-                repo: repo(repository)?,
+                repo: repository.clone(),
                 name: name.clone(),
                 after: None,
                 if_changed_from: None,
@@ -346,8 +344,11 @@ fn asked(query: &Query) -> Result<Value, Asked> {
             output,
         } => {
             let request = ArtifactRequest {
-                repo: repo(repository)?,
-                artifact_id: id.parse::<PositiveId>().map_err(Asked::Invalid)?,
+                repo: repository.clone(),
+                artifact_id: id
+                    .to_string()
+                    .parse::<PositiveId>()
+                    .map_err(Asked::Invalid)?,
                 output: output.clone(),
             };
             json(serde_json::to_value(
