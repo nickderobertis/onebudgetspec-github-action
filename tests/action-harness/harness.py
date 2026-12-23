@@ -137,9 +137,10 @@ def built_archive():
     return _cached['archive']
 
 
-def real_wheel():
-    """The published core wheel, fetched once from the real index and then served by the double."""
-    pinned = dependencies()['CORE_CLI_VERSION']
+def real_wheel(pinned=None):
+    """The published core wheel, the pinned release unless another is named, fetched once from the
+    real index and then served by the double."""
+    pinned = pinned or dependencies()['CORE_CLI_VERSION']
     tag = {('Linux', 'x86_64'): 'manylinux_2_39_x86_64', ('Linux', 'aarch64'): 'manylinux_2_39_aarch64',
            ('Darwin', 'arm64'): 'macosx_11_0_arm64'}[(platform.system(), platform.machine())]
     wheel = TOOLS / 'wheels' / f'onebudgetspec_cli-{pinned}-py3-none-{tag}.whl'
@@ -151,14 +152,15 @@ def real_wheel():
     return wheel
 
 
-def released_core():
-    """The released core command line the action installs, unpacked once from its published wheel."""
-    pinned = dependencies()['CORE_CLI_VERSION']
+def released_core(pinned=None):
+    """A released core command line, the one the action installs unless another release is named,
+    unpacked once from its published wheel."""
+    pinned = pinned or dependencies()['CORE_CLI_VERSION']
     binary = TOOLS / f'core-{pinned}' / 'onebudgetspec'
     if not binary.is_file():
         binary.parent.mkdir(parents=True, exist_ok=True)
         member = f'onebudgetspec_cli-{pinned}.data/scripts/onebudgetspec'
-        binary.write_bytes(zipfile.ZipFile(real_wheel()).read(member))
+        binary.write_bytes(zipfile.ZipFile(real_wheel(pinned)).read(member))
         binary.chmod(0o755)
     return binary
 

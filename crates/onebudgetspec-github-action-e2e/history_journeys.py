@@ -652,5 +652,46 @@ class Handed(History):
                          'command, and the merged pull request\'s run holds no figure for it')
         self.assertIn('nobody', [run['id'] for run in pushed.saved('budget-run.json')['unavailable']])
 
+
+V041 = Path(__file__).resolve().parent / 'fixtures/v0.4.1'
+
+
+class Release041(unittest.TestCase):
+    """A workflow written for release 0.4.1, `fixtures/v0.4.1/budget-report.yml` as that release's
+    example wrote it, runs unedited on this release as it ran there, recorded in `journey.json`."""
+
+    def test_its_workflow_runs_unedited_with_the_same_verdicts_comment_and_artifact(self):
+        import fixture_repository
+        released = json.loads((V041 / 'journey.json').read_text())
+        workflow = yaml.safe_load((V041 / 'budget-report.yml').read_text())
+        action = yaml.safe_load((harness.ROOT / 'action.yml').read_text())
+        self.assertLessEqual(set(workflow['jobs']['budgets']['steps'][-1]['with']), set(action['inputs']))
+        journey = fixture_repository.run(harness, fixture_repository.workflow_inputs(V041 / 'budget-report.yml'))
+        self.assertEqual([job['name'] for job in journey['jobs']], [job['name'] for job in released['jobs']])
+        for job, then in zip(journey['jobs'], released['jobs']):
+            with self.subTest(job=job['name']):
+                self.assertEqual(job['exit_code'], then['exit_code'])
+                self.assertEqual({budget: row['verdict'] for budget, row in job['rows'].items()},
+                                 {budget: row['verdict'] for budget, row in then['rows'].items()})
+                # Uploaded under the name the workflow reads it by, holding what 0.4.1's held.
+                self.assertLessEqual(set(then['artifact_files']), set(job['artifact_files']))
+                # A capture keeps the last base push's comment field alone, and a base push posts none.
+                if 'comment' in then:
+                    self.assertEqual(job['comment'] is not None, then['comment'] is not None)
+        # Its rolling file reads in onebudgetspec 0.3.0, the release 0.4.1 installed.
+        rolling = journey['rolling_history']
+        *baseline, current = rolling['runs']
+        with tempfile.TemporaryDirectory() as directory:
+            saved = Path(directory) / 'input.json'
+            saved.write_text(json.dumps({'schema_version': 1, 'current': current, 'baseline': baseline}))
+            answer = harness.bounded_run([str(harness.released_core('0.3.0')), 'report', '--json', '--input', str(saved)],
+                                         capture_output=True, text=True)
+        self.assertIn(answer.returncode, (0, 1), answer.stderr)
+        report = json.loads(answer.stdout)
+        self.assertEqual(report['current']['head_sha'], current['head_sha'])
+        self.assertEqual({row['id'] for row in report['rows'] if row.get('baseline_n') == len(baseline)},
+                         {'requests-read', 'bundle-bytes', 'coverage-percent', 'enforced-limit', 'shadow-limit',
+                          'job-requests'})
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)

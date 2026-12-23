@@ -7,6 +7,10 @@ from a v0.2.0 checkout, its driver built, with
 
     SCAFFOLD_BINARY=<checkout>/target/debug/onebudgetspec-github-action \\
       uv run --no-project --with pyyaml python fixture_repository.py <checkout> fixtures/v0.2.0
+
+`fixtures/v0.4.1` holds what v0.4.1 gave for it under the inputs its own example workflow,
+`budget-report.yml` there, wrote; capture it from a v0.4.1 checkout the same way, naming that file
+after the destination.
 """
 import json
 from pathlib import Path
@@ -30,6 +34,17 @@ SCHEMA_OF = {'budget-run.json': 'budget-run', 'comparison-input.json': 'comparis
 
 def reported(source):
     return ['bash', '-c', f'echo "{{\\"value\\": $(cat {source})}}" > "$ONEBUDGETSPEC_RESULT"']
+
+
+def workflow_inputs(path):
+    """The inputs a workflow's budgets job hands the action, exactly as written, the token the
+    expression names given its value."""
+    import yaml
+    workflow = yaml.safe_load(Path(path).read_text())
+    step = workflow['jobs']['budgets']['steps'][-1]
+    inputs = {name: json.dumps(value) if isinstance(value, bool) else str(value) for name, value in step['with'].items()}
+    inputs['token'] = INPUTS['token']
+    return inputs
 
 
 def catalog(harness, repository, figures):
@@ -72,8 +87,8 @@ def history_block(body):
 class Recorder:
     """What one journey gave: per job, and the commits it made, in order."""
 
-    def __init__(self, harness, host, repository):
-        self.harness, self.host, self.repository = harness, host, repository
+    def __init__(self, harness, host, repository, inputs):
+        self.harness, self.host, self.repository, self.inputs = harness, host, repository, inputs
         self.commits, self.jobs, self.next_run = [], [], FIRST_RUN
 
     def commit(self, message):
@@ -83,7 +98,7 @@ class Recorder:
 
     def job(self, name, event_name, sha, **options):
         job = self.harness.Job(self.host, self.repository, event_name, sha, run_id=self.next_run,
-                               inputs=INPUTS, **options).run()
+                               inputs=self.inputs, **options).run()
         self.next_run += 1
         files = self.host.artifact_files(job.run_id) or {}
         root = self.repository.path
@@ -118,11 +133,12 @@ def core_report(job):
     return json.loads(answer.stdout)
 
 
-def run(harness):
-    """The journey, through `harness`: what each job gave, the commits and the base history."""
+def run(harness, inputs=None):
+    """The journey, through `harness`, under `inputs`, by default this module's: what each job gave,
+    the commits and the base history."""
     host, repository = harness.Host(), harness.Repository()
     try:
-        recorder = Recorder(harness, host, repository)
+        recorder = Recorder(harness, host, repository, inputs or INPUTS)
         catalog(harness, repository, BASE)
         recorder.commit('catalog')
         for index in range(BASE_PUSHES):
@@ -141,13 +157,14 @@ def run(harness):
         repository.close()
 
 
-def capture(checkout, destination):
-    """Record a release's journey, its action.yml and its core's schema bundle under `destination`."""
+def capture(checkout, destination, workflow=None):
+    """Record a release's journey, its action.yml and its core's schema bundle under `destination`,
+    under the inputs `workflow` writes when one is named."""
     sys.path.insert(0, str(Path(checkout) / 'tests/action-harness'))
     import harness
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    journey = run(harness)
+    journey = run(harness, workflow_inputs(workflow) if workflow else None)
     # The earlier base pushes' files repeat the last one's shape; only their verdicts are kept.
     for job in journey['jobs'][:BASE_PUSHES - 1]:
         for bulky in ('documents', 'markdown', 'comment'):
