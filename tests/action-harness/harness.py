@@ -352,6 +352,14 @@ class Host:
         if clean == '/repos/owner/repo/actions/runs':
             return self.reply(handler, 200, json.dumps({'workflow_runs': self.runs_at(path)}).encode())
         if clean == '/repos/owner/repo/actions/artifacts':
+            if self.paged_artifacts and 'page=2' not in path:
+                # The first page holds only an unrelated artifact; the ones wanted are on the second.
+                unrelated = [{'id': 999, 'name': 'unrelated', 'size_in_bytes': 1, 'expired': False,
+                              'created_at': '2026-11-01T00:00:00Z', 'expires_at': None,
+                              'workflow_run': {'id': 999, 'repository_id': 1, 'head_repository_id': 1,
+                                               'head_branch': 'other', 'head_sha': '0' * 40}}]
+                link = f'<https://api.github.com{clean}?{urllib.parse.urlsplit(path).query}&page=2>; rel="next"'
+                return self.reply(handler, 200, json.dumps({'artifacts': unrelated}).encode(), [('Link', link)])
             return self.reply(handler, 200, json.dumps({'artifacts': self.named_artifacts(path)}).encode())
         if '/actions/workflows/' in clean:
             return self.reply(handler, 200, json.dumps({'workflow_runs': self.listed_runs(path)}).encode())

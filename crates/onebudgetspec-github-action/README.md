@@ -1,8 +1,30 @@
 # onebudgetspec-github-action
 
 A GitHub Action, and the same report operation as a direct tool. One job settles every budget, from what
-this run's test jobs saved or by running its existing command, compares each with the base branch's recent
-results, and keeps one standing report on the pull request. Only an ordinary budget failure fails it.
+this run's test jobs saved or by running its existing command, judges each against the base branch's history
+by onebudgetspec's shared definition of a change, and keeps one standing report on the pull request. Only an
+ordinary budget failure fails it. Version control and GitHub are reached only through
+[onevcs](https://crates.io/crates/onevcs).
+
+## What a repository has to provide
+
+- A budgets file, `budgets.yaml`, wherever its budgets belong.
+- One job that saves the standard artifact on pull requests and on pushes to the base branch: this action,
+  after the jobs it collects from. Either it runs the budgets' commands itself,
+  [examples/budget-report.yml](examples/budget-report.yml), or, where other jobs already run and enforce
+  them, it collects what they saved, [examples/collect-budget-results.yml](examples/collect-budget-results.yml).
+
+A collect-only job runs no budget command and fails on no budget, so it should not be a required check. Each
+measuring job saves its reports with `onebudgetspec check --save-results` and uploads them, with `if: always()`,
+as `budget-check-results-<job>`. Where the pull request workflow does not run on the base branch, or lets one
+base push cancel or replace another's run, the collect-only job goes alone into a second workflow that runs only
+on pushes to the base: it needs no other job there, because a base push takes the merged pull request's figures,
+whichever workflow saved them.
+
+A budget several systems measure takes its history from one system, always the same one: Linux x86_64 wherever
+Linux measures it, otherwise the one system that does. Only that system's report is uploaded under that name;
+another system's figure never stands in for a missing one, and each system still checks its own limit. A result's
+host conditions stay in `budget-run.json` as they were saved, so one that names its system still does.
 
 ## The action
 
@@ -16,7 +38,7 @@ budgets:
   runs-on: ubuntu-latest
   permissions: { contents: read, actions: read, pull-requests: write }
   concurrency:
-    group: budget-report-${{ github.event.pull_request.number || github.ref }}
+    group: budget-report-${{ github.event.pull_request.number || github.sha }}
     cancel-in-progress: false
   steps:
     - uses: actions/checkout@v5
@@ -28,7 +50,8 @@ budgets:
 
 Run it on `pull_request` with no path filter, including drafts, and on `push` to the base branch. It builds
 and tests nothing. The `concurrency` group serializes comment writers, because the host has no atomic
-comment create. The full history lets local git prove each saved commit's ancestry.
+comment create, and gives each base commit a group of its own, so one base push never cancels or replaces
+another's run. The full history lets onevcs prove each saved commit's ancestry from the checkout.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -36,6 +59,8 @@ comment create. The full history lets local git prove each saved commit's ancest
 | `budget-files` | `**/budgets.yaml` | Globs, separated by commas or newlines. Directories named `fixture`, `fixtures`, `__fixtures__`, `testdata` or `conformance` are never production budgets. |
 | `labels` | `ci-report` | Declare a budget measurable in this job. A runnable budget without one still runs; a labelled one that cannot run gets a diagnostic. The job's telemetry carries these labels. |
 | `artifact-name` | `budget-results` | The artifact holding the results and the rolling history. |
+| `history-artifact-name` | `budget-history` | The artifact each base push saves `budget-history.json` in, the compact history pull requests read their baseline from. A pull request never saves one. |
+| `collect-only` | `false` | `true` runs no budget command and fails on no budget: each row is what this run's other jobs saved and uploaded under `saved-results-artifacts`, or on a base push the merged pull request's figures. A budget nobody measured is named, with its reason, and no result is saved for it. |
 | `enforcement-exclude-labels` | empty | Budgets carrying one of these are report-only: they run once and keep their verdict and flags, and never fail the job. One whose measurement fails has no verdict: its row is unavailable, with the failure's message as the reason. |
 | `saved-results-artifacts` | empty | An artifact name pattern in this run, such as `budget-check-results-*`. On a pull request every match is downloaded and its `*.json` files, each a `CheckReport` from `onebudgetspec check --save-results`, settle the rows they hold. Empty leaves today's behaviour. |
 | `omit-labels` | empty | Budgets carrying one of these are neither run nor shown, and one line counts them. Separated like `enforcement-exclude-labels`. `budget-run.json`'s catalog keeps them. |
@@ -60,7 +85,7 @@ On a pull request each budget settles in this order, and no value is ever carrie
    did not reach from a result that was lost, and a job that died is already a red check. With the input empty, the
    catalog's reason stands. The absence alone never fails the job.
 
-A saved result whose `ended_at` is older than the committer date of the pull request's head commit, read from local git,
+A saved result whose `ended_at` is older than the committer date of the pull request's head commit, read from the checkout through onevcs,
 was replayed by a build cache. It keeps its number and its row notes `replayed from cache, measured <date>`. `ended_at`
 is the signal because a restored file's modification time is the restore time, and the head commit is the measure
 because the checked-out merge commit is always newer.
@@ -71,12 +96,20 @@ if it is enforced, the row is the ordinary `error` and fails the job.
 
 A base push settles the same way, except that it reads no saved results. Each row it would leave unavailable, and each
 row whose command would run, takes the merged pull request's figure, so a pull request's value and its baseline are one
-measurement: the commit's pull request through `commits/SHA/pulls`, that head's latest `pull_request` run of this
-workflow, and the newest `<artifact-name>` artifact of that run, reading only `budget-run.json`'s `results`. These reads
-cost 4 GitHub API requests, 3 when the run has no such artifact, and 1 when the commit has no pull request. Each figure
-keeps its number and verdict and is saved without its `detail`, which the merged run's own artifact keeps. The own
-telemetry budget stays this job's. A commit with no pull request, or a missing or expired artifact, leaves those rows as
-they would have been, with a diagnostic.
+measurement, whichever workflow saved it. onevcs answers, in this order: `merged_change`, the pull request whose merge
+made this commit; `commit_runs` at that pull request's last head, its `pull_request` runs alone; and `named_artifacts` for
+`<artifact-name>`, at most 3 pages. The newest unexpired artifact one of those runs uploaded is read, `budget-run.json`
+alone. With one page of artifacts that is 4 GitHub API requests: 3 when no such artifact is found, 1 when the commit merged
+no pull request, and the diagnostic names the step that found nothing. A run that was not a `pull_request` run, one of
+another pull request, and one at an earlier head of the merged one are never read. Each figure keeps its number, verdict,
+samples, measured time and link, and is saved without its `detail`, which the merged run's own artifact keeps. The own
+telemetry budget stays this job's.
+
+With `collect-only`, no budget command runs, own telemetry readers included, and no budget fails the job. A pull request's
+rows are what this run's other jobs saved and uploaded, whatever each check's verdict and whatever its job's, whether
+its check ran or a build cache restored its report; a base push's are the merged pull request's figures. A budget nobody
+measured is listed as not measured, with its reason, and has no result. When none was measured, the comment and the job
+log say so and name the budgets, and a base push saves no result.
 
 The measured interval (`report-command-seconds`) runs from cold install through the checks, the merged-run and history
 reads and the main result upload, so it ends before the comment post. Only then is the telemetry written to `PATH`, the
@@ -106,20 +139,36 @@ runs at all, whatever the workflow says.
 
 The comment is the core's report layout, posted as the core renders it. A summary line comes first, then
 **Needs attention**, open, with `Budget | Now · vs base | Reason` for every enforced overrun or error, report-only
-overrun and flagged row; its Reason reads, for example, `Flagged +1.4 SD` or `Over limit (report-only)`. It says
-`Nothing failed or was flagged.` when nothing does. **Within budget** follows collapsed, as `Budget | Now · vs base`,
-then a collapsed **Details** section: the repository, head and run, each row not measured on this run, why a figure
-is missing, and every diagnostic, the omitted-budgets line and the history lines among them. A history read that
-loses entries or refuses runs gives one line per distinct reason, such as `10 history entries lost: <reason>` or
-`2 history runs refused: <reason>`, with no run id or commit. The flags of the pull request's earlier heads follow,
-folded, then the hidden history that carries them to the next head.
+overrun and flagged row; its Reason reads, for example, `Outside expected range` or `Over limit (report-only)`. It
+says `Nothing failed or was flagged.` when nothing does. **Within budget** follows collapsed, as
+`Budget | Now · vs base`, then a collapsed **Details** section: the repository, head and run, each row not measured
+on this run, why a figure is missing, and every diagnostic, the omitted-budgets line and the history lines among
+them. A history read that loses entries or refuses runs gives one line per distinct reason, such as
+`10 history entries lost: <reason>` or `2 history runs refused: <reason>`, with no run id or commit. The flags of the
+pull request's earlier heads follow, folded, then the hidden history that carries them to the next head.
+
+A row is flagged by onebudgetspec's shared definition of a change, the one `onebudgetspec history change` and every
+history screen use: an adverse result outside its budget's expected range, judged against the whole compact history.
+Each flagged row states that range and how many commits it came from, such as
+`expected 6.59 to 7.41 requests, from 6 commits`. A limit the pull request loosened enough to accept its own result
+leaves that row unflagged and shows the old and the new limit; a result still over the new limit stays flagged. The
+mean and deviation of at most the last 20 commits stay, labelled with the commits they cover, such as
+`vs last 6 commits`, and are never a flag's reason. A row with a value shows when it was measured and its link where
+it has one.
+
+What counts as a change is resolved by onebudgetspec's own configuration layers, from the checkout's project file and
+the step's environment; the action adds no setting of its own. `budget-run.json` and `budget-history.json` carry the
+values the project file states, so every other surface judges the repository the same way; `rolling-history.json`
+never does. The job log names the values in force and the layer of each, and the comment gains one line doing so
+only when one is not the default.
 
 ### The job log
 
 The last step, `Conclude with the ordinary budget verdict`, opens its log with the core's plain-text report: whether the
 check failed or passed, each enforced budget failing it with its value against its limit, how many are within their limits,
-then, under a heading saying none of them fails the check, report-only failures, flags, budgets not measured and
-baseline notes, and last the run and its diagnostics. For example:
+then, under a heading saying none of them fails the check, report-only failures, flags with the expected range each
+was judged against, budgets not measured and baseline notes, and last the run and its diagnostics. The settings it was
+judged by follow, and what the compact history left out for size. For example:
 
 ```text
 Budget check failed: 1 of 3 enforced budgets fails it.
@@ -128,9 +177,10 @@ Budget check failed: 1 of 3 enforced budgets fails it.
 2 enforced and 2 report-only budgets within their limits.
 
 Report-only and informational; none of these fails the check:
-  Moved against the base by at least one SD (2):
-    drift-a: 20 count against base mean 10 count, SD 0 count: +10 count, from a constant base, +100%
+  Outside the expected range (4):
+    drift-a: 20 count; expected 9.42 to 10.6 count, from 6 commits · +10 count (+100%), 100.0σ; vs last 6 commits: mean 10 count, SD 0 count, +100%
     ...
+Judged as a change by: analysis.min_noise_ratio = 3 (default); ...
 ```
 
 Each enforced budget failing the check also gets one error annotation, such as
@@ -147,25 +197,36 @@ outside the uploaded results, so no artifact changes.
 
 The artifact holds `budget-run.json`, `comparison-input.json`, `comparison-report.json`, `report.md` and `report-job.json`,
 whose request and timing breakdown covers the job. A base push that measured at least one budget adds
-`rolling-history.json`; the job's own telemetry budget counts, though it joins only the final upload. Artifacts expire under the
+`rolling-history.json`, for tools at earlier releases, and saves `budget-history.json` in an artifact of its own,
+`<history-artifact-name>`; the job's own telemetry budget counts, though it joins only the final upload. A result's samples,
+measured time and link pass through to `budget-run.json` and `budget-history.json` unchanged. Artifacts expire under the
 repository's retention setting, and an expired baseline reads as unavailable with that reason.
 
 ### Base history
 
-Each base push reads one previous rolling file through `onebudgetspec-plugin-onevcs history`, appends its own completed
-result, holding the merged pull request's figures where it took them, deduplicates by commit, trims to 20 and uploads
-one new immutable file. A failed upload leaves the earlier one
-as the next run's source; the loss is disclosed by its reason. Concurrent pushes upload separately and files are never merged,
-so an unrelated commit cannot enter. A push that measured nothing, or whose ordinary check could not run, saves no rolling
-file and says so, and the next push reads the one before it. Below five samples a row has no baseline mean, and its
-comment row reads `baseline <n>/5`.
+`budget-history.json` is onebudgetspec's compact history: up to 200 base commits, each with its subject, author, time and
+page, and every budget's limits, built by onebudgetspec's own `history::pack_append` from the newest compact file the base
+has, or from its `rolling-history.json` when there is none. Each base push reads that file through
+`onebudgetspec-plugin-onevcs history`, which a pull request reads its baseline from too, in one listing and one download.
+Where the file would pass the 64 MB a reader reads, onebudgetspec leaves the oldest detail out, and the job log prints the
+sentence for each kind it left out and how many. `rolling-history.json` is still written, the newest 20 commits, except
+where it too would pass 64 MB, which a diagnostic then says.
+
+Two base pushes that overlap, or a run the next push cancelled, leave a commit out, and a repository's first compact file
+starts from at most 20 commits. So while base commits are missing or fewer than 200 are held, a base push spends at most
+10 extra GitHub API requests filling in: first the newest missing commits, each from the base's own saved result or else
+its merged pull request's figures, found and proved as above; then older saved rolling files, as far back as they reach.
+With nothing missing it sends no extra request. A commit whose result never existed or has expired stays a gap and fails
+nothing, and a fork's result never fills one. A push that measured nothing, or whose ordinary check could not run, saves
+neither file and says so, and the next push reads the one before it. Below five samples a row has no baseline mean, and
+its comment row reads `baseline <n>/5`.
 
 ### Requests
 
 `report-github-api-requests-per-run` counts GitHub API requests, REST and GraphQL with retries and pages. Every `gh` command
 of a job, any verb and budget commands included, passes through a proxy that reads `gh`'s own one-line record of each HTTP
-exchange, and the plugin's own `QueryCost` is shown beside it. The merged-run reads go through it too, and count in the
-breakdown's `archive` term. That is all a live job can see, so its saved figure covers
+exchange, and the plugin's own `QueryCost` is shown beside it. onevcs's own reads, the merged-run and history reads, go
+through it too, and count in the breakdown's `archive` term. That is all a live job can see, so its saved figure covers
 requests made through `gh`, and its telemetry says other clients are not seen. If `gh api` gives no such record, whether it
 succeeded or failed, the figure is unavailable with that reason, never estimated. A successful verb other than `api` that
 gives none, such as `gh repo view`, cannot be told apart from a local command such as `gh auth token`, so it counts as zero,
@@ -195,7 +256,8 @@ onebudgetspec-github-action report --repo OWNER/NAME --base-ref main --mode base
 ```
 
 It needs `onebudgetspec` (`pip install onebudgetspec-cli`) on `PATH`, and to read history or post also
-`onebudgetspec-plugin-onevcs` and `gh`, authenticated by `GH_TOKEN`. Run it in a checkout.
+`onebudgetspec-plugin-onevcs` and `gh`, authenticated by `GH_TOKEN`, which onevcs drives. Run it in a checkout.
+`--history-out DIR`, outside `--out`, receives a base push's `budget-history.json`; without it none is written.
 
 `--job-log DIR`, on `report` and `finish`, is what the action passes for its job log: a directory outside `--out`
 that receives the verdict the conclude step prints, as described under [The job log](#the-job-log), and folds the

@@ -71,6 +71,11 @@ pub fn discover(patterns: &[String]) -> Result<Vec<String>, Failure> {
     let set = set
         .build()
         .map_err(|error| Failure::invalid(format!("--budget-files: {error}")))?;
+    crate::checkout::head().map_err(|reason| {
+        Failure::invalid(format!(
+            "this directory is not a checkout ({reason}); run inside a checkout"
+        ))
+    })?;
     let found = onebudgetspec_core::discover(&[PathBuf::from(".")], true).map_err(|error| {
         Failure::invalid(format!(
             "cannot search this directory for budgets files: {error}; run inside a checkout"

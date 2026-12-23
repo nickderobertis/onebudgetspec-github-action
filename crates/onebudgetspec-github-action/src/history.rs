@@ -120,6 +120,8 @@ pub fn gather(
     let start = reader.requests;
     let mut gathered = Gathered::default();
     let mut attempted = 0;
+    let mut sources: Vec<(String, usize)> = Vec::new();
+    let mut gaps: Vec<(String, usize)> = Vec::new();
     for commit in &missing {
         // The costliest fill is a merged pull request's: its change, its runs, the listing and the
         // archive; a fill that might not fit is not begun.
@@ -128,21 +130,25 @@ pub fn gather(
             break;
         }
         attempted += 1;
+        // Each line names its reason alone, as the history's other lines do.
         match fill(reader, listing, base_ref, &commit.sha) {
             Ok((run, source)) => {
                 held.insert(commit.sha.clone());
                 gathered.runs.push(run);
-                gathered.notes.push(format!(
-                    "history filled in at {}: {source}",
-                    short(&commit.sha)
-                ));
+                count(&mut sources, source.to_owned());
             }
-            Err(reason) => gathered.notes.push(format!(
-                "history gap at {} stays: {reason}",
-                short(&commit.sha)
-            )),
+            Err(reason) => count(&mut gaps, reason.replace(&commit.sha, "its commit")),
         }
     }
+    gathered.notes.extend(
+        sources.into_iter().map(|(source, count)| {
+            format!("{count} missing base commit(s) filled in from {source}")
+        }),
+    );
+    gathered.notes.extend(
+        gaps.into_iter()
+            .map(|(reason, count)| format!("{count} missing base commit(s) stay gaps: {reason}")),
+    );
     let left = missing.len() - attempted;
     if left > 0 {
         gathered.notes.push(format!(
@@ -162,18 +168,22 @@ pub fn gather(
     gathered
 }
 
-fn short(sha: &str) -> &str {
-    &sha[..sha.len().min(12)]
+/// Count one more of `what`, first seen first.
+fn count(counts: &mut Vec<(String, usize)>, what: String) {
+    match counts.iter_mut().find(|(seen, _)| *seen == what) {
+        Some((_, count)) => *count += 1,
+        None => counts.push((what, 1)),
+    }
 }
 
-/// One missing commit's run: the base's own saved result at it, else its merged pull request's
-/// figures under its commit.
+/// One missing commit's run, and where it came from: the base's own saved result at it, else
+/// its merged pull request's figures under its commit.
 fn fill(
     reader: &mut Reader<'_>,
     listing: &mut Listing,
     base_ref: &str,
     sha: &str,
-) -> Result<(MeasuredRun, String), String> {
+) -> Result<(MeasuredRun, &'static str), String> {
     let name = listing.name().to_owned();
     let own = listing
         .artifacts(reader)?
@@ -190,12 +200,12 @@ fn fill(
                 artifact.run_id, run.run.head_sha, run.run.base_ref
             ));
         }
-        return Ok((run, format!("the base's own run {}", artifact.run_id)));
+        return Ok((run, "the base's own saved results"));
     }
     let mut merged = merged::read(reader, listing, sha)?;
     sha.clone_into(&mut merged.run.run.head_sha);
     base_ref.clone_into(&mut merged.run.run.base_ref);
-    Ok((merged.run, merged.source))
+    Ok((merged.run, "their merged pull requests' figures"))
 }
 
 /// Whether `artifact` was uploaded by a run of this repository on the base branch, unexpired.
@@ -285,11 +295,10 @@ fn older_files(
             Ok(rolling) => rolling,
             Err(reason) => {
                 gathered.notes.push(format!(
-                    "older history at {} not taken in: run {}'s {name} artifact: {reason}",
-                    short(artifact.head_sha.as_str()),
-                    artifact.run_id
+                    "an older {} not taken in: its {name} artifact: {reason}",
+                    file::ROLLING
                 ));
-                // Nothing older than it is reached past a file that cannot be read.
+                // Its commit counts as reached, so the next turn looks past it.
                 held.insert(artifact.head_sha.as_str().to_owned());
                 continue;
             }
@@ -304,8 +313,7 @@ fn older_files(
         }
         held.insert(artifact.head_sha.as_str().to_owned());
         gathered.notes.push(format!(
-            "older history taken in: {taken} base commit(s) from run {}'s {}",
-            artifact.run_id,
+            "older history taken in: {taken} base commit(s) from an earlier {}",
             file::ROLLING
         ));
     }

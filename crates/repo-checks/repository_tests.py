@@ -264,6 +264,52 @@ class HostBoundary(unittest.TestCase):
             self.assertEqual({line.split(':', 1)[0] for line in host_calls(copy)}, set(planted))
 
 
+# Every workflow this repository hands others, and the README's own example.
+WORKFLOW_DOCUMENTS = ('examples/budget-report.yml', 'examples/collect-budget-results.yml', 'README.md')
+
+
+def concurrency_groups(relative):
+    """Every `group:` a workflow document states, at the workflow or a job, read from its YAML; in the
+    README, from its YAML blocks alone."""
+    text = (ROOT / relative).read_text()
+    if relative.endswith('.md'):
+        text = '\n'.join(re.findall(r'```yaml\n(.*?)```', text, re.S))
+    return re.findall(r'^\s*group:\s*(.+?)\s*$', text, re.M)
+
+
+def push(sha):
+    """The context of a push to the base branch at `sha`."""
+    return {'github': {'event_name': 'push', 'event': {}, 'sha': sha, 'ref': 'refs/heads/main', 'ref_name': 'main'}}
+
+
+def pull_request_push(sha):
+    """The context of a push to pull request 7, its merge commit `sha`."""
+    return {'github': {'event_name': 'pull_request', 'event': {'pull_request': {'number': '7'}}, 'sha': sha,
+                       'ref': 'refs/pull/7/merge', 'ref_name': '7/merge'}}
+
+
+class Concurrency(unittest.TestCase):
+    """Two base pushes never share a run's group, so neither cancels or replaces the other's run and
+    loses a commit's history; two pushes to one pull request always do, so one comment writer runs."""
+
+    def test_base_pushes_take_two_groups_and_one_pull_request_one(self):
+        for relative in WORKFLOW_DOCUMENTS:
+            groups = concurrency_groups(relative)
+            self.assertTrue(groups, f'{relative} states a concurrency group')
+            for group in groups:
+                with self.subTest(document=relative, group=group):
+                    self.assertNotEqual(expand(group, push('a' * 40)), expand(group, push('b' * 40)))
+                    self.assertEqual(expand(group, pull_request_push('a' * 40)),
+                                     expand(group, pull_request_push('b' * 40)))
+
+    def test_a_group_by_branch_is_refused(self):
+        # The control: today's group by ref puts every base push in one group.
+        group = 'budget-report-${{ github.event.pull_request.number || github.ref }}'
+        self.assertEqual(expand(group, push('a' * 40)), expand(group, push('b' * 40)))
+        self.assertEqual(len(concurrency_groups('examples/collect-budget-results.yml')), 2,
+                         'the collect-only example states one at the workflow and one at its job')
+
+
 class SessionBus(unittest.TestCase):
     """`onevcs register` reaches the real `gh` with no token, which must not autolaunch a session bus."""
 

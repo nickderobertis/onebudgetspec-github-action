@@ -31,12 +31,13 @@ jobs:
       contents: read
       actions: read
       pull-requests: write
-    # One writer per pull request: the host has no atomic comment create.
+    # One writer per pull request, as the host has no atomic comment create, and one per base commit,
+    # so two base pushes never cancel or replace each other's run and lose a commit's history.
     concurrency:
-      group: budget-report-${{ github.event.pull_request.number || github.ref }}
+      group: budget-report-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: false
     steps:
-      # Full history: local git proves each saved base commit's ancestry.
+      # Full history: onevcs proves each saved base commit's ancestry from the checkout.
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
