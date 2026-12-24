@@ -6,19 +6,19 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use onebudgetspec_core::comparison::{BudgetRun, ComparisonReport, RollingHistory};
-use onebudgetspec_core::history::Commit;
+use onebudgetspec_core::comparison::{BudgetRun, ComparisonReport};
+use onebudgetspec_core::history::{Commit, HistoryUpdate};
 use onebudgetspec_core::measured::{self, MeasuredComparison, MeasuredRun};
 use serde_json::Value;
 
 use crate::catalog;
 use crate::cli::FinishArgs;
-use crate::history::{self, Prior};
+use crate::history::{self, Checkpoint, Prior};
 use crate::job_log::JobLog;
 use crate::proxy;
 use crate::report;
 use crate::rows;
-use crate::state::{self, Destination, Failure, Phases, RollingDecision, file};
+use crate::state::{self, Destination, Failure, Phases, file};
 use crate::telemetry::{self, Metric};
 use crate::tools;
 
@@ -74,13 +74,15 @@ fn saved_document<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Fail
 }
 
 /// Stop the timer, save the telemetry, run the own commands, post the one comment and save the
-/// completed verdicts and a base push's compact history, and the verdict for the job log when
-/// there is one.
+/// completed verdicts, a base push's checkpoint where one is due, and the verdict for the job log
+/// when there is one.
 pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<ExitCode, Failure> {
     let stopped_at = report::now();
     let state_directory = state::state_directory(out);
     let mut continuation = state::read_json(&state_directory.join(file::CONTINUATION))?;
-    let rolling = RollingDecision::from_continuation(&continuation)?;
+    let checkpoint = (continuation["base"] == true)
+        .then(|| Checkpoint::from_continuation(&continuation))
+        .transpose()?;
     let wiring = report::wiring(&state_directory)?;
     // The comparison's copy has no omitted budgets; this one, which is saved, keeps them.
     let mut current: MeasuredRun = saved_document(&out.join(file::BUDGET_RUN))?;
@@ -124,23 +126,17 @@ pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<E
     } else {
         None
     };
-    report::settle_pending_rolling(
-        out,
-        rolling,
-        prior.as_ref().map(|(_, prior)| prior),
-        &current.run,
-        own_unchecked.as_ref().map(|(code, _)| *code),
-        &mut diagnostics,
-    )?;
     let unchecked = unchecked(&continuation).or(own_unchecked);
     let mut notes: Vec<String> = strings(&continuation["settings_line"]);
-    let history_saved = save_pack(
-        &continuation,
-        &state_directory,
-        (prior.as_ref().map(|(_, prior)| prior), &current, &commits),
-        unchecked.is_none(),
-        (&mut diagnostics, &mut notes),
-    );
+    let checkpoint_saved = checkpoint.is_some_and(|checkpoint| {
+        settle_checkpoint(
+            out,
+            (&continuation, &checkpoint),
+            (prior.as_ref().map(|(_, prior)| prior), &current, &commits),
+            unchecked.is_none(),
+            (&mut diagnostics, &mut notes),
+        )
+    });
     let phase_start = report::now();
     let mut compared = report::compare(&core_cli, &out.join(file::INPUT))?;
     if let Some(to) = destination(&continuation) {
@@ -174,7 +170,7 @@ pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<E
         continuation["collect_only"] == true,
     )?;
     if phased {
-        let uploads = format!("final-upload={changed}\nhistory-upload={history_saved}");
+        let uploads = format!("final-upload={changed}\nhistory-upload={checkpoint_saved}");
         writeln!(std::io::stdout().lock(), "{uploads}")
             .map_err(|error| Failure::output(format!("output failed: {error}")))?;
     }
@@ -210,55 +206,96 @@ fn verdict(
 /// Why a collect-only job's exit is 0 whatever its rows say, under the verdict they give.
 const COLLECT_ONLY_NOTE: &str = "collect-only: this job ran no budget command and no budget fails it; each verdict above is the one its own job saved";
 
-/// Save a base push's compact history beside the results, for its own artifact: the file before,
-/// the runs gathered of missing commits, and this run, as onebudgetspec packs them. What it left
-/// out for size is said in the comment and the job log alike. Answers whether a file was saved.
-fn save_pack(
-    continuation: &Value,
-    state_directory: &Path,
-    (prior, current, commits): (Option<&Prior>, &MeasuredRun, &[Commit]),
+/// Save a base push's checkpoint where one is due, and say in the report and the job log whether it
+/// did, or why not. Answers whether a file was saved.
+fn settle_checkpoint(
+    out: &Path,
+    (continuation, checkpoint): (&Value, &Checkpoint),
+    history: (Option<&Prior>, &MeasuredRun, &[Commit]),
     checked: bool,
     (diagnostics, notes): (&mut Vec<String>, &mut Vec<String>),
 ) -> bool {
-    let Some(directory) = continuation["history_out"].as_str().map(PathBuf::from) else {
-        return false;
-    };
-    if continuation["base"] != true || !checked || !report::measured(&current.run) {
-        return false;
-    }
-    if commits.is_empty() {
-        diagnostics.push(format!(
-            "no {} saved: the base branch's commits cannot be read from this checkout; check out full history",
-            file::PACK
-        ));
-        return false;
-    }
-    let gathered: Vec<MeasuredRun> =
-        saved_document(&state_directory.join(file::GATHERED)).unwrap_or_default();
-    let (packed, off_branch) = match history::pack(prior, gathered, current, commits) {
-        Ok(packed) => packed,
-        Err(reason) => {
-            diagnostics.push(format!("no {} saved: {reason}", file::PACK));
-            return false;
+    let saving = save_checkpoint(out, continuation, checkpoint, history, checked);
+    let saved = saving.is_ok();
+    let (line, left_out) = match saving {
+        Err(reason) => (format!("no checkpoint saved: {reason}"), Vec::new()),
+        Ok(left_out) => {
+            let why = match checkpoint {
+                Checkpoint::Due { commits_after } => {
+                    format!("{commits_after} base commit(s) after the one before")
+                }
+                Checkpoint::Rerun => "in place of the one this commit's earlier run saved".into(),
+                _ => "the base branch had none".into(),
+            };
+            (
+                format!("checkpoint saved in {}: {why}", file::PACK),
+                left_out,
+            )
         }
     };
+    if !checked {
+        // Such a job's log has no report to show the diagnostics in, and nothing was judged.
+        *notes = vec![line.clone()];
+    }
+    diagnostics.push(line);
+    diagnostics.extend(left_out.iter().cloned());
+    notes.extend(left_out);
+    saved
+}
+
+/// Save a base push's checkpoint beside the results, for its own artifact, where one is due: the
+/// file before, the runs filled in of missing commits, and this run, as onebudgetspec packs them.
+/// Answers what it left out for size, which the comment and the job log alike say, or why none
+/// was saved.
+fn save_checkpoint(
+    out: &Path,
+    continuation: &Value,
+    checkpoint: &Checkpoint,
+    (prior, current, commits): (Option<&Prior>, &MeasuredRun, &[Commit]),
+    checked: bool,
+) -> Result<Vec<String>, String> {
+    match checkpoint {
+        Checkpoint::Later { remaining } => {
+            return Err(format!(
+                "one is due in {remaining} more base commit(s), as checkpoints.every is {}",
+                continuation["checkpoint_every"]
+            ));
+        }
+        Checkpoint::Unread { reason } => {
+            return Err(format!(
+                "the base history was not read, so one would not be exact; the next base push reads it again: {reason}"
+            ));
+        }
+        Checkpoint::First | Checkpoint::Rerun | Checkpoint::Due { .. } => {}
+    }
+    if !checked {
+        return Err(
+            "one is due, but this run's enforced check could not run; the next base push saves it"
+                .into(),
+        );
+    }
+    if !report::measured(&current.run) {
+        return Err(
+            "one is due, but this run completed no measurement; the next base push saves it".into(),
+        );
+    }
+    let directory = continuation["history_out"]
+        .as_str()
+        .ok_or("one is due, but no --history-out names where to save it")?;
+    let update: HistoryUpdate =
+        saved_document(&out.join(file::UPDATE)).map_err(|failure| failure.to_string())?;
+    let (packed, off_branch) = history::pack(prior, update.filled, current, commits)?;
+    // Written as onebudgetspec measured it against the reader's limit: compact, never pretty.
+    state::write_json(&Path::new(directory).join(file::PACK), &packed.history)
+        .map_err(|failure| failure.to_string())?;
+    let mut left_out = packed.notes;
     if off_branch > 0 {
-        diagnostics.push(format!(
+        left_out.push(format!(
             "{off_branch} saved run(s) left out of {}: their commits are not on the base branch's first parents",
             file::PACK
         ));
     }
-    // Written as onebudgetspec measured it against the reader's limit: compact, never pretty.
-    let written = serde_json::to_vec(&packed.history)
-        .map_err(|error| Failure::output(format!("cannot encode {}: {error}", file::PACK)))
-        .and_then(|bytes| state::write_bytes(&directory.join(file::PACK), &bytes));
-    if let Err(failure) = written {
-        diagnostics.push(format!("no {} saved: {failure}", file::PACK));
-        return false;
-    }
-    diagnostics.extend(packed.notes.iter().cloned());
-    notes.extend(packed.notes);
-    true
+    Ok(left_out)
 }
 
 /// Save the run now holding its own commands' verdicts, and its comparison input judged again.
@@ -268,7 +305,6 @@ fn save_own_verdicts(
     current: &MeasuredRun,
     (commits, prior): (&[Commit], Option<&(Vec<u8>, Prior)>),
 ) -> Result<(), Failure> {
-    carry_into_rolling(out, &current.run)?;
     state::write_json(&out.join(file::BUDGET_RUN), current)?;
     let history = history::base_history(
         &current.run.repository,
@@ -554,18 +590,4 @@ fn metrics<'a>(
         });
     }
     metrics
-}
-
-/// Replace the newest rolling entry with the run now holding its own verdicts.
-fn carry_into_rolling(out: &Path, current: &BudgetRun) -> Result<(), Failure> {
-    let path = out.join(file::ROLLING);
-    if !path.is_file() {
-        return Ok(());
-    }
-    let mut history: RollingHistory = serde_json::from_value(state::read_json(&path)?)
-        .map_err(|error| Failure::output(format!("saved rolling history: {error}")))?;
-    if let Some(newest) = history.runs.last_mut() {
-        *newest = current.clone();
-    }
-    state::write_json(&path, &history)
 }

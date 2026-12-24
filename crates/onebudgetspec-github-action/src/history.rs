@@ -1,25 +1,24 @@
-//! The base branch's saved history: the file before (a compact `budget-history.json` or the
-//! 20-commit `rolling-history.json`), what a base push fills in of it, and the two files a base
-//! push saves. Building, judging and shrinking the compact file belong to onebudgetspec's
+//! The base branch's saved history: the file before (the newest checkpoint with the base pushes
+//! after it folded in, or an earlier release's 20-commit `rolling-history.json`), what a base push
+//! fills in of it, and whether that push's checkpoint is due. Building, judging and shrinking the compact file belong to onebudgetspec's
 //! `history::pack_append`; this only hands it runs and the branch's commit order.
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU32;
 use std::path::Path;
 
-use onebudgetspec_core::comparison::{BudgetRun, RollingHistory, validate_history};
+use onebudgetspec_core::comparison::RollingHistory;
 use onebudgetspec_core::history::{
     Base, BaseHistory, Commit, HistoryPack, PACK_FILE, PACK_LIMIT_BYTES, PACK_RUNS, Packed,
     SavedRuns, pack_append,
 };
 use onebudgetspec_core::measured::MeasuredRun;
-use serde::Deserialize;
 use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::host::{NamedArtifact, Reader};
 use crate::merged::{self, Listing};
-use crate::state::file;
-
-/// The base history holds at most this many commits in the 20-commit file.
-pub const ROLLING_COMMITS: usize = 20;
+use crate::state::{Failure, file};
 
 /// The most requests a base push spends filling in history beyond its own reads.
 pub const EXTRA_REQUESTS: u32 = 10;
@@ -111,10 +110,86 @@ pub fn base_history(
     BaseHistory::new(Base::new(repository, base_ref, commits), saved)
 }
 
+/// What a read of the base history found of its checkpoints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    /// The newest checkpoint, with this many base commits after it, the commit read at included.
+    Checkpoint {
+        /// Those commits, whether or not their jobs saved anything.
+        commits_after: usize,
+    },
+    /// The base history was read whole and holds no checkpoint.
+    NoCheckpoint,
+    /// The base history could not be read, or not whole.
+    Unavailable {
+        /// Why.
+        reason: String,
+    },
+}
+
+/// Whether a base push saves a checkpoint, as `report` hands it to `finish`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "checkpoint", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Checkpoint {
+    /// Its read found none, so it saves the first.
+    First,
+    /// The newest one is of this push's own commit: a re-run of the job that saved it, whose
+    /// figures no reader would otherwise take, as only later commits are folded onto it.
+    Rerun,
+    /// `checkpoints.every` base commits have passed since the last one.
+    Due {
+        /// Base commits since the last one, this push's included.
+        commits_after: usize,
+    },
+    /// Not yet.
+    Later {
+        /// Base commits still to come before one is due.
+        remaining: usize,
+    },
+    /// Its read gave no history, so a checkpoint would not be exact.
+    Unread {
+        /// Why.
+        reason: String,
+    },
+}
+
+impl Checkpoint {
+    /// What the push that read `found` does, one being due every `every` base commits.
+    /// `own_commits` is 1 where the push's own commit is not among those the read counted.
+    pub fn decide(found: &Found, every: NonZeroU32, own_commits: usize) -> Self {
+        let every = usize::try_from(every.get()).unwrap_or(usize::MAX);
+        match found {
+            Found::NoCheckpoint => Self::First,
+            Found::Unavailable { reason } => Self::Unread {
+                reason: reason.clone(),
+            },
+            Found::Checkpoint { commits_after } => {
+                let commits_after = commits_after + own_commits;
+                match every.checked_sub(commits_after) {
+                    _ if commits_after == 0 => Self::Rerun,
+                    None | Some(0) => Self::Due { commits_after },
+                    Some(remaining) => Self::Later { remaining },
+                }
+            }
+        }
+    }
+
+    /// Back from the saved continuation, refusing anything `report` does not write.
+    pub fn from_continuation(continuation: &Value) -> Result<Self, Failure> {
+        let saved = &continuation["checkpoint"];
+        serde_json::from_value(saved.clone()).map_err(|error| {
+            Failure::output(format!(
+                "the saved continuation's checkpoint decision {saved} is unreadable: {error}; re-run the report step"
+            ))
+        })
+    }
+}
+
 /// What a base push gathered of the commits its history is missing, and what it said of them.
 #[derive(Default)]
 pub struct Gathered {
-    /// Saved runs of commits the file before does not hold, as their artifacts saved them.
+    /// Saved runs of commits the file before does not hold, oldest commit first, without any
+    /// result's `detail`, which their own artifacts keep.
     pub runs: Vec<MeasuredRun>,
     /// What was filled in, and what was left.
     pub notes: Vec<String>,
@@ -198,6 +273,16 @@ pub fn gather(
         start,
         &mut gathered,
     );
+    gathered
+        .runs
+        .sort_by_key(|run| std::cmp::Reverse(order.get(run.run.head_sha.as_str()).copied()));
+    for result in gathered
+        .runs
+        .iter_mut()
+        .flat_map(|run| &mut run.run.results.results)
+    {
+        result.detail = None;
+    }
     gathered
 }
 
@@ -352,41 +437,12 @@ fn older_files(
     }
 }
 
-/// The 20-commit file a base push saves for tools at earlier releases: the newest runs of the
-/// file before, this run last. `None` with the reason when it cannot be saved.
-pub fn rolling(prior: Option<&Prior>, current: &BudgetRun) -> Result<RollingHistory, String> {
-    let mut runs: Vec<BudgetRun> = prior
-        .map(|prior| match prior {
-            Prior::Pack(pack, _) => {
-                let held = pack.len();
-                (held.saturating_sub(ROLLING_COMMITS)..held)
-                    .filter_map(|index| pack.run(index))
-                    .map(|run| run.run)
-                    .collect()
-            }
-            Prior::Rolling(rolling) => rolling.runs.clone(),
-        })
-        .unwrap_or_default();
-    runs.retain(|run| run.head_sha != current.head_sha);
-    runs.push(current.clone());
-    let keep_from = runs.len().saturating_sub(ROLLING_COMMITS);
-    runs.drain(..keep_from);
-    let history = RollingHistory {
-        schema_version: 1,
-        repository: current.repository.clone(),
-        base_ref: current.base_ref.clone(),
-        runs,
-    };
-    validate_history(&history)?;
-    Ok(history)
-}
-
-/// The compact file after this push: the file before, the runs gathered and this run, placed
+/// The compact file after this push: the file before, the runs filled in and this run, placed
 /// by the branch's commits, `commits` newest first. Runs of commits the branch does not hold
 /// are counted and left out.
 pub fn pack(
     prior: Option<&Prior>,
-    gathered: Vec<MeasuredRun>,
+    filled: Vec<MeasuredRun>,
     current: &MeasuredRun,
     commits: &[Commit],
 ) -> Result<(Packed, usize), String> {
@@ -399,7 +455,7 @@ pub fn pack(
         ),
         None => (None, Vec::new()),
     };
-    runs.extend(gathered);
+    runs.extend(filled);
     runs.push(current.clone());
     let before = runs.len();
     runs.retain(|run| on_branch.contains(run.run.head_sha.as_str()));

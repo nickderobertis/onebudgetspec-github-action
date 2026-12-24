@@ -8,6 +8,7 @@ API, its artifact service, blob and object storage, the release host and the pac
 records every request of a run: nothing is counted that the double did not receive.
 """
 import base64
+import copy
 import hashlib
 import http.server
 import io
@@ -176,6 +177,28 @@ def released_provider():
     return directory
 
 
+def base_history(host, repository, sha):
+    """What a base push's read of the history at `sha` gives through the released plugin: the compact
+    file's bytes, the newest checkpoint with every push after it folded in, and the plugin's answer."""
+    with tempfile.TemporaryDirectory() as home:
+        output = Path(home) / 'history.json'
+        answer = bounded_run(
+            [str(released_provider() / 'onebudgetspec-plugin-onevcs'), 'history', '--repo', REPOSITORY, '--base-ref', 'main',
+             '--base-sha', sha, '--workflow', str(WORKFLOW), '--artifact-name', 'budget-results', '--fold-all',
+             '--output', str(output)],
+            cwd=repository.path, text=True,
+            env={'PATH': os.environ['PATH'], 'HOME': home, 'ONEVCS_HOME': f'{home}/onevcs', 'GH_TOKEN': 'real-token',
+                 **real_gh_environment(host.url, home)})
+        if answer.returncode:
+            raise AssertionError(answer.stderr)
+        return output.read_bytes(), json.loads(answer.stdout)
+
+
+def held(pack):
+    """The commits a compact history holds a run of, in its order."""
+    return [pack['commits'][run['commit']]['sha'] for run in pack['runs']]
+
+
 def _action_entry(name, pinned, relative):
     """A real action's entry point, fetched once at its pinned commit."""
     directory = TOOLS / f'{name}-{pinned[0]}'
@@ -220,6 +243,9 @@ class Host:
         self.pending_uploads = {}
         self.transient_finalize_failures = 0
         self.paged_artifacts = False
+        # How a listing of one artifact name is split into pages: its entries, newest first, to a list
+        # of pages. None answers every entry on one.
+        self.artifact_pages = None
         self.requests_not_through_gh = 0
         self.runs = []
         self.artifacts = {}
@@ -389,7 +415,14 @@ class Host:
                                                'head_branch': 'other', 'head_sha': '0' * 40}}]
                 link = f'<https://api.github.com{clean}?{urllib.parse.urlsplit(path).query}&page=2>; rel="next"'
                 return self.reply(handler, 200, json.dumps({'artifacts': unrelated}).encode(), [('Link', link)])
-            return self.reply(handler, 200, json.dumps({'artifacts': self.named_artifacts(path)}).encode())
+            listed = self.named_artifacts(path)
+            pages = self.artifact_pages(listed) if self.artifact_pages else [listed]
+            query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(path).query))
+            page = int(query.get('page', 1))
+            more = urllib.parse.urlencode({**query, 'page': page + 1})
+            links = [('Link', f'<https://api.github.com{clean}?{more}>; rel="next"')] if page < len(pages) else []
+            answer = {'artifacts': pages[page - 1] if page <= len(pages) else []}
+            return self.reply(handler, 200, json.dumps(answer).encode(), links)
         if '/actions/workflows/' in clean:
             return self.reply(handler, 200, json.dumps({'workflow_runs': self.listed_runs(path)}).encode())
         listed = re.fullmatch(r'/repos/owner/repo/actions/runs/(\d+)/artifacts', clean)
@@ -570,6 +603,18 @@ class Host:
         data = self.archives[str(max(a['id'] for a in listed))]
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return {member: archive.read(member) for member in archive.namelist()}
+
+    def state(self):
+        """Every run, artifact and merged pull request GitHub holds now, to `restore` elsewhere."""
+        with self.lock:
+            kept = copy.deepcopy((self.runs, self.artifacts, self.pulls, self.next_artifact))
+            return (*kept, dict(self.archives))
+
+    def restore(self, state):
+        """Hold what another host's `state` held."""
+        with self.lock:
+            self.runs, self.artifacts, self.pulls, self.next_artifact = copy.deepcopy(state[:4])
+            self.archives = dict(state[4])
 
     def expire(self, run_id):
         for artifact in self.artifacts.get(str(run_id), []):

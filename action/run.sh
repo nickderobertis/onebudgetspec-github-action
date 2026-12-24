@@ -94,12 +94,14 @@ verdict() {
     cat "$state/verdict.txt"
     # llmlint: ignore[tool_output_is_signal] each annotation names a failing budget with its value against its limit, which is the next action's subject; the remedy, lowering the figure or deliberately changing the limit, is the repository's decision and not one this action can name.
     [ ! -f "$state/annotations.txt" ] || cat "$state/annotations.txt"
-    # llmlint: ignore[tool_output_is_signal] these lines belong to the verdict above: the settings it was judged by, what the saved history left out for size, and why a collect-only job fails on no budget.
+    # llmlint: ignore[tool_output_is_signal] these lines belong to the verdict above: the settings it was judged by, what the checkpoint left out for size, and why a collect-only job fails on no budget.
     [ ! -f "$state/notes.txt" ] || cat "$state/notes.txt"
   elif [ -f "$state/unchecked.txt" ]; then
     printf 'No budget verdict: the enforced budgets'"'"' check could not run: %s. Fix what it names and re-run the job.\n' "$(cat "$state/unchecked.txt")"
     # llmlint: ignore[tool_output_is_signal] the one annotation names why the job failed with no verdict, on the checks page where a reader looks first; its remedy is the reason it carries.
     [ ! -f "$state/annotations.txt" ] || cat "$state/annotations.txt"
+    # llmlint: ignore[tool_output_is_signal] on a base push this one line says whether the checkpoint was saved, which no verdict here would otherwise show.
+    [ ! -s "$state/notes.txt" ] || cat "$state/notes.txt"
   elif [ -f "$state/install-failed" ]; then
     printf 'No budget verdict: the report tools were not installed: %s. Fix that, as the "Install the report tools" step'"'"'s warning says, and re-run the job.\n' "$(cat "$state/install-failed")"
   elif [ -f "$state/no-verdict.txt" ]; then
@@ -115,6 +117,9 @@ conclude() {
   if [ "${FINAL_UPLOAD:-skipped}" = failure ]; then
     echo "::warning::the final result upload failed: artifact $ARTIFACT_NAME-main holds the results without this job's own-command verdicts, and this commit is lost from the base history."
     [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '\nThe final result upload failed: artifact %s-main holds the results without this job'"'"'s own-command verdicts, and this commit is lost from the base history.\n' "$ARTIFACT_NAME" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  if [ "${HISTORY_UPLOAD:-skipped}" = failure ]; then
+    echo "::warning::the checkpoint upload failed: no checkpoint of this commit is in artifact $HISTORY_ARTIFACT_NAME. The next base push finds one still due and saves it; nothing needs re-running."
   fi
   [ -f "$exit_file" ] || exit 0
   exit "$(cat "$exit_file")"

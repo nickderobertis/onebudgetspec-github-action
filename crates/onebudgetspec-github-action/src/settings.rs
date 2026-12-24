@@ -1,6 +1,7 @@
-//! What counts as a change, as onebudgetspec's own configuration layers resolve it from the
+//! What counts as a change and when a checkpoint is due, as onebudgetspec's own configuration layers resolve it from the
 //! checkout and the step's environment. The action adds no setting and no rule of its own.
 use onebudgetspec_core::config::{self, Analysis, Configuration, Layer, Sources};
+use onebudgetspec_core::history::CheckpointSetup;
 use onebudgetspec_core::measured::{MeasuredRun, SavedAnalysis, result_name};
 
 /// The settings in force for a run.
@@ -9,11 +10,22 @@ pub struct InForce {
     pub analysis: Analysis,
 }
 
-/// What the project file where this runs states: what a saved run keeps.
-pub fn project() -> Result<Option<SavedAnalysis>, String> {
+/// The settings of the checkout this runs in.
+pub struct Checkout {
+    /// What a saved run keeps: the project file's own `analysis` values.
+    pub analysis: Option<SavedAnalysis>,
+    /// How the base branch's checkpoints are saved and read.
+    pub checkpoints: CheckpointSetup,
+}
+
+/// Resolve the settings where this runs.
+pub fn checkout() -> Result<Checkout, String> {
     let sources = Sources::from_process(Vec::new(), None).map_err(|error| error.to_string())?;
     config::resolve(&sources)
-        .map(|resolved| resolved.saved_analysis())
+        .map(|resolved| Checkout {
+            analysis: resolved.saved_analysis(),
+            checkpoints: resolved.checkpoints.values(),
+        })
         .map_err(|error| error.to_string())
 }
 

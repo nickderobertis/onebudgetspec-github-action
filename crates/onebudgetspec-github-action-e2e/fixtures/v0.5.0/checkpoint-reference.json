@@ -1,0 +1,2493 @@
+{
+ "commits": [
+  "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+  "2de40d0437a971b3574e4d3e5dcfda42f6c51b3e",
+  "0cb493f621689caf0ad06be943bc710fa08a3f8c",
+  "f09f4e7b07663a94e004c641c87b9a90dd5f6cc9",
+  "625b3e192d627704ded85efbd2db140b6a6d4dd1",
+  "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+  "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+  "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+  "7d56ff31cfa92f15ea3425394c9d912dabc421da",
+  "66004385662a9d78118a714b32f886be55624e01",
+  "edaf5d6c07af3f92dcd902661f23d5d038235390",
+  "c72da578111f2eedbc69111c040056369ebe48b1",
+  "4b742805479a42957d8cd9cffa972879788a6d80"
+ ],
+ "heads": {
+  "before-the-tenth": "403684edea970a0f8100793090ff4d34cc4eacd3",
+  "merged": "a1d6c14c2bc3d5278d2a673e00a033dd8223da83",
+  "on-the-eleventh": "484944b18bb5a4a0ce4842ee582b145ded6415a2",
+  "on-the-filled": "b7f13d14a21414721a20d3df3c016c5ea9d3d412",
+  "on-the-first": "f949339427199d8d7accdfb0e037c900b97f431d",
+  "on-the-gap": "e97e58b91fda7b4a2ca5fea43c76b3cafed35c07",
+  "on-the-last": "afae96f8533407088b4269a39be7dc78adc8734d",
+  "on-the-third": "8cea110c688f8172b7e8d561014ff6624cb9f278",
+  "regresses": "734758771619625fc9305e8b54b3436b1bcec75a"
+ },
+ "pulls": {
+  "before-the-tenth": {
+   "baseline": [
+    {
+     "figures": {
+      "bundle": 640.0,
+      "coverage": 89.5,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 10.0
+     },
+     "head_sha": "66004385662a9d78118a714b32f886be55624e01",
+     "run_id": "1016"
+    },
+    {
+     "figures": {
+      "bundle": 639.0,
+      "coverage": 90.0,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 9.9
+     },
+     "head_sha": "7d56ff31cfa92f15ea3425394c9d912dabc421da",
+     "run_id": "1015"
+    },
+    {
+     "figures": {
+      "bundle": 641.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+     "run_id": "1013"
+    },
+    {
+     "figures": {
+      "bundle": 640.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+     "run_id": "1012"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.8
+     },
+     "head_sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+     "run_id": "1010"
+    },
+    {
+     "figures": {
+      "bundle": 502.0,
+      "coverage": 91.0,
+      "limited": 22.0,
+      "shadow": 50.0,
+      "steady": 10.2
+     },
+     "head_sha": "625b3e192d627704ded85efbd2db140b6a6d4dd1",
+     "run_id": "1007"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 89.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "f09f4e7b07663a94e004c641c87b9a90dd5f6cc9",
+     "run_id": "1006"
+    },
+    {
+     "figures": {
+      "bundle": 499.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.9
+     },
+     "head_sha": "0cb493f621689caf0ad06be943bc710fa08a3f8c",
+     "run_id": "1004"
+    },
+    {
+     "figures": {
+      "bundle": 501.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "2de40d0437a971b3574e4d3e5dcfda42f6c51b3e",
+     "run_id": "1003"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "run_id": "1001"
+    }
+   ],
+   "exit_code": 0,
+   "judged": [
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 10.487328984645895,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:16:00Z",
+       "sha": "66004385662a9d78118a714b32f886be55624e01",
+       "summary": "base 10"
+      },
+      "low": 9.512671015354105,
+      "mean": 10.0,
+      "measurements": 10,
+      "noise": "measured",
+      "sd": 0.11547005383792473,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "steady"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:12:00Z",
+       "sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+       "summary": "base 7"
+      },
+      "from": "WHEN",
+      "high": 703.6220821720908,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:16:00Z",
+       "sha": "66004385662a9d78118a714b32f886be55624e01",
+       "summary": "base 10"
+      },
+      "low": 576.3779178279092,
+      "mean": 640.0,
+      "measurements": 4,
+      "noise": "floor",
+      "sd": 6.4,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "bundle",
+     "regression": {
+      "amount": 139.66666666666669,
+      "gradual": false,
+      "noise_ratio": 27.914723517654902,
+      "normal": {
+       "mean": 500.3333333333333,
+       "measurements": 6,
+       "noise": 5.003333333333333
+      },
+      "opened_at": "WHEN",
+      "percent": 27.9147235176549,
+      "state": "open",
+      "suspects": {
+       "commits": [
+        {
+         "author": "fixture",
+         "committed_at": "2026-10-01T00:12:00Z",
+         "sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+         "summary": "base 7"
+        }
+       ],
+       "total": 1
+      }
+     }
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 93.90257391914145,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:16:00Z",
+       "sha": "66004385662a9d78118a714b32f886be55624e01",
+       "summary": "base 10"
+      },
+      "low": 86.29742608085854,
+      "mean": 90.1,
+      "measurements": 10,
+      "noise": "floor",
+      "sd": 0.9009999999999999,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "coverage"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 23.550923545850242,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:16:00Z",
+       "sha": "66004385662a9d78118a714b32f886be55624e01",
+       "summary": "base 10"
+      },
+      "low": 17.64907645414976,
+      "mean": 20.6,
+      "measurements": 10,
+      "noise": "measured",
+      "sd": 0.6992058987801011,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "limited"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 52.42285758194023,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:16:00Z",
+       "sha": "66004385662a9d78118a714b32f886be55624e01",
+       "summary": "base 10"
+      },
+      "low": 48.177142418059766,
+      "mean": 50.3,
+      "measurements": 10,
+      "noise": "floor",
+      "sd": 0.503,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "shadow"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "needs-a-tool"
+    }
+   ],
+   "rows": [
+    {
+     "baseline_n": 10,
+     "current": 51.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "shadow",
+     "mean": 50.300000000000004,
+     "percent_change": 1.3916500994035699,
+     "sd": 0.483045891539648,
+     "sigma_change": 1.4491376746189348,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 10,
+     "current": 10.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "steady",
+     "mean": 10.0,
+     "percent_change": 0.0,
+     "sd": 0.11547005383792473,
+     "sigma_change": 0.0,
+     "threshold": 100.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 10,
+     "current": 700.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "bundle",
+     "mean": 556.2,
+     "percent_change": 25.85400934915497,
+     "sd": 72.12920505746769,
+     "sigma_change": 1.9936445977108692,
+     "threshold": 1000.0,
+     "unit": "bytes",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 10,
+     "current": 89.5,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "coverage",
+     "mean": 90.1,
+     "percent_change": -0.6659267480577074,
+     "sd": 0.4594682917363407,
+     "sigma_change": -1.3058572501980088,
+     "threshold": 80.0,
+     "unit": "percent",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 10,
+     "current": 20.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "limited",
+     "mean": 20.6,
+     "percent_change": -2.9126213592233077,
+     "sd": 0.699205898780101,
+     "sigma_change": -0.8581163303210352,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "needs-a-tool",
+     "threshold": 100.0,
+     "unavailable": "its command needs no-such-tool-on-this-runner, which this runner does not have; its command needs no-such-tool-on-this-runner, which this runner does not have (10 of 10 baseline samples)",
+     "unit": "count"
+    }
+   ],
+   "verdicts": {
+    "bundle": [
+     "within",
+     700.0
+    ],
+    "coverage": [
+     "within",
+     89.5
+    ],
+    "limited": [
+     "within",
+     20.0
+    ],
+    "shadow": [
+     "over",
+     51.0
+    ],
+    "steady": [
+     "within",
+     10.0
+    ]
+   }
+  },
+  "merged": {
+   "baseline": [
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 89.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "f09f4e7b07663a94e004c641c87b9a90dd5f6cc9",
+     "run_id": "1006"
+    },
+    {
+     "figures": {
+      "bundle": 499.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.9
+     },
+     "head_sha": "0cb493f621689caf0ad06be943bc710fa08a3f8c",
+     "run_id": "1004"
+    },
+    {
+     "figures": {
+      "bundle": 501.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "2de40d0437a971b3574e4d3e5dcfda42f6c51b3e",
+     "run_id": "1003"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "run_id": "1001"
+    }
+   ],
+   "exit_code": 0,
+   "judged": [
+    {
+     "file": "budgets.yaml",
+     "id": "steady"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "bundle"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "coverage"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "limited"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "shadow"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "needs-a-tool"
+    }
+   ],
+   "rows": [
+    {
+     "baseline_n": 4,
+     "current": 50.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "shadow",
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 4,
+     "current": 10.2,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "steady",
+     "threshold": 100.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 4,
+     "current": 502.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "bundle",
+     "threshold": 1000.0,
+     "unit": "bytes",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 4,
+     "current": 91.0,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "coverage",
+     "threshold": 80.0,
+     "unit": "percent",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 4,
+     "current": 22.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "limited",
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "needs-a-tool",
+     "threshold": 100.0,
+     "unavailable": "its command needs no-such-tool-on-this-runner, which this runner does not have; its command needs no-such-tool-on-this-runner, which this runner does not have (4 of 4 baseline samples)",
+     "unit": "count"
+    }
+   ],
+   "verdicts": {
+    "bundle": [
+     "within",
+     502.0
+    ],
+    "coverage": [
+     "within",
+     91.0
+    ],
+    "limited": [
+     "within",
+     22.0
+    ],
+    "shadow": [
+     "over",
+     50.0
+    ],
+    "steady": [
+     "within",
+     10.2
+    ]
+   }
+  },
+  "on-the-eleventh": {
+   "baseline": [
+    {
+     "figures": {
+      "bundle": 642.0,
+      "coverage": 90.0,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "edaf5d6c07af3f92dcd902661f23d5d038235390",
+     "run_id": "1018"
+    },
+    {
+     "figures": {
+      "bundle": 640.0,
+      "coverage": 89.5,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 10.0
+     },
+     "head_sha": "66004385662a9d78118a714b32f886be55624e01",
+     "run_id": "1016"
+    },
+    {
+     "figures": {
+      "bundle": 639.0,
+      "coverage": 90.0,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 9.9
+     },
+     "head_sha": "7d56ff31cfa92f15ea3425394c9d912dabc421da",
+     "run_id": "1015"
+    },
+    {
+     "figures": {
+      "bundle": 641.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+     "run_id": "1013"
+    },
+    {
+     "figures": {
+      "bundle": 640.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+     "run_id": "1012"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.8
+     },
+     "head_sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+     "run_id": "1010"
+    },
+    {
+     "figures": {
+      "bundle": 502.0,
+      "coverage": 91.0,
+      "limited": 22.0,
+      "shadow": 50.0,
+      "steady": 10.2
+     },
+     "head_sha": "625b3e192d627704ded85efbd2db140b6a6d4dd1",
+     "run_id": "1007"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 89.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "f09f4e7b07663a94e004c641c87b9a90dd5f6cc9",
+     "run_id": "1006"
+    },
+    {
+     "figures": {
+      "bundle": 499.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.9
+     },
+     "head_sha": "0cb493f621689caf0ad06be943bc710fa08a3f8c",
+     "run_id": "1004"
+    },
+    {
+     "figures": {
+      "bundle": 501.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "2de40d0437a971b3574e4d3e5dcfda42f6c51b3e",
+     "run_id": "1003"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "run_id": "1001"
+    }
+   ],
+   "exit_code": 0,
+   "judged": [
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 10.470950406396764,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:18:00Z",
+       "sha": "edaf5d6c07af3f92dcd902661f23d5d038235390",
+       "summary": "base 11"
+      },
+      "low": 9.547231411785056,
+      "mean": 10.00909090909091,
+      "measurements": 11,
+      "noise": "measured",
+      "sd": 0.11361818036340317,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "steady"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:12:00Z",
+       "sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+       "summary": "base 7"
+      },
+      "from": "WHEN",
+      "high": 685.5419445502373,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:18:00Z",
+       "sha": "edaf5d6c07af3f92dcd902661f23d5d038235390",
+       "summary": "base 11"
+      },
+      "low": 595.2580554497627,
+      "mean": 640.4,
+      "measurements": 5,
+      "noise": "floor",
+      "sd": 6.404,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "bundle",
+     "regression": {
+      "amount": 140.06666666666666,
+      "gradual": false,
+      "noise_ratio": 27.994670219853433,
+      "normal": {
+       "mean": 500.3333333333333,
+       "measurements": 6,
+       "noise": 5.003333333333333
+      },
+      "opened_at": "WHEN",
+      "percent": 27.99467021985343,
+      "state": "open",
+      "suspects": {
+       "commits": [
+        {
+         "author": "fixture",
+         "committed_at": "2026-10-01T00:12:00Z",
+         "sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+         "summary": "base 7"
+        }
+       ],
+       "total": 1
+      }
+     }
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 93.75311718572885,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:18:00Z",
+       "sha": "edaf5d6c07af3f92dcd902661f23d5d038235390",
+       "summary": "base 11"
+      },
+      "low": 86.42870099608933,
+      "mean": 90.0909090909091,
+      "measurements": 11,
+      "noise": "floor",
+      "sd": 0.900909090909091,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "coverage"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 23.376995536689748,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:18:00Z",
+       "sha": "edaf5d6c07af3f92dcd902661f23d5d038235390",
+       "summary": "base 11"
+      },
+      "low": 17.895731736037526,
+      "mean": 20.636363636363637,
+      "measurements": 11,
+      "noise": "measured",
+      "sd": 0.6741998624632421,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "limited"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 52.31632068991731,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:18:00Z",
+       "sha": "edaf5d6c07af3f92dcd902661f23d5d038235390",
+       "summary": "base 11"
+      },
+      "low": 48.229133855537235,
+      "mean": 50.27272727272727,
+      "measurements": 11,
+      "noise": "floor",
+      "sd": 0.5027272727272727,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "shadow"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "needs-a-tool"
+    }
+   ],
+   "rows": [
+    {
+     "baseline_n": 11,
+     "current": 50.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "shadow",
+     "mean": 50.27272727272728,
+     "percent_change": -0.5424954792043554,
+     "sd": 0.4670993664969138,
+     "sigma_change": -0.5838742081211588,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 11,
+     "current": 12.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": true,
+     "id": "steady",
+     "mean": 10.009090909090906,
+     "percent_change": 19.891008174386958,
+     "sd": 0.11361818036340318,
+     "sigma_change": 17.522803872947545,
+     "threshold": 100.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 11,
+     "current": 642.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "bundle",
+     "mean": 564.0,
+     "percent_change": 13.829787234042554,
+     "sd": 73.15463074884596,
+     "sigma_change": 1.0662346211245208,
+     "threshold": 1000.0,
+     "unit": "bytes",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 11,
+     "current": 90.0,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "coverage",
+     "mean": 90.0909090909091,
+     "percent_change": -0.10090817356206139,
+     "sd": 0.4369314487526515,
+     "sigma_change": -0.20806259464412566,
+     "threshold": 80.0,
+     "unit": "percent",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 11,
+     "current": 21.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "limited",
+     "mean": 20.636363636363633,
+     "percent_change": 1.7621145374449496,
+     "sd": 0.674199862463242,
+     "sigma_change": 0.5393598899705985,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "needs-a-tool",
+     "threshold": 100.0,
+     "unavailable": "its command needs no-such-tool-on-this-runner, which this runner does not have; its command needs no-such-tool-on-this-runner, which this runner does not have (11 of 11 baseline samples)",
+     "unit": "count"
+    }
+   ],
+   "verdicts": {
+    "bundle": [
+     "within",
+     642.0
+    ],
+    "coverage": [
+     "within",
+     90.0
+    ],
+    "limited": [
+     "within",
+     21.0
+    ],
+    "shadow": [
+     "over",
+     50.0
+    ],
+    "steady": [
+     "within",
+     12.0
+    ]
+   }
+  },
+  "on-the-filled": {
+   "baseline": [
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.8
+     },
+     "head_sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+     "run_id": "1010"
+    },
+    {
+     "figures": {
+      "bundle": 502.0,
+      "coverage": 91.0,
+      "limited": 22.0,
+      "shadow": 50.0,
+      "steady": 10.2
+     },
+     "head_sha": "625b3e192d627704ded85efbd2db140b6a6d4dd1",
+     "run_id": "1007"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 89.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "f09f4e7b07663a94e004c641c87b9a90dd5f6cc9",
+     "run_id": "1006"
+    },
+    {
+     "figures": {
+      "bundle": 499.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.9
+     },
+     "head_sha": "0cb493f621689caf0ad06be943bc710fa08a3f8c",
+     "run_id": "1004"
+    },
+    {
+     "figures": {
+      "bundle": 501.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "2de40d0437a971b3574e4d3e5dcfda42f6c51b3e",
+     "run_id": "1003"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "run_id": "1001"
+    }
+   ],
+   "exit_code": 0,
+   "judged": [
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 10.821201456242123,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:10:00Z",
+       "sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+       "summary": "base 6"
+      },
+      "low": 9.178798543757877,
+      "mean": 10.0,
+      "measurements": 6,
+      "noise": "measured",
+      "sd": 0.141421356237309,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "steady"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 529.3865451587347,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:10:00Z",
+       "sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+       "summary": "base 6"
+      },
+      "low": 471.28012150793194,
+      "mean": 500.3333333333333,
+      "measurements": 6,
+      "noise": "floor",
+      "sd": 5.003333333333333,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "bundle"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 95.40243868450217,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:10:00Z",
+       "sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+       "summary": "base 6"
+      },
+      "low": 84.93089464883117,
+      "mean": 90.16666666666667,
+      "measurements": 6,
+      "noise": "floor",
+      "sd": 0.9016666666666667,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "coverage"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 25.40787548486971,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:10:00Z",
+       "sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+       "summary": "base 6"
+      },
+      "low": 15.925457848463626,
+      "mean": 20.666666666666668,
+      "measurements": 6,
+      "noise": "measured",
+      "sd": 0.816496580927726,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "limited"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 53.3319370789327,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:10:00Z",
+       "sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+       "summary": "base 6"
+      },
+      "low": 47.334729587733975,
+      "mean": 50.333333333333336,
+      "measurements": 6,
+      "noise": "measured",
+      "sd": 0.5163977794943223,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "shadow"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "needs-a-tool"
+    }
+   ],
+   "rows": [
+    {
+     "baseline_n": 6,
+     "current": 51.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "shadow",
+     "mean": 50.33333333333334,
+     "percent_change": 1.3245033112582592,
+     "sd": 0.5163977794943223,
+     "sigma_change": 1.2909944487357872,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 6,
+     "current": 9.8,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "steady",
+     "mean": 10.0,
+     "percent_change": -1.9999999999999927,
+     "sd": 0.141421356237309,
+     "sigma_change": -1.4142135623730951,
+     "threshold": 100.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 6,
+     "current": 505.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "bundle",
+     "mean": 500.3333333333333,
+     "percent_change": 0.9327115256495707,
+     "sd": 1.0327955589886444,
+     "sigma_change": 4.518480570575338,
+     "threshold": 1000.0,
+     "unit": "bytes",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 6,
+     "current": 90.0,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "coverage",
+     "mean": 90.16666666666666,
+     "percent_change": -0.18484288354897288,
+     "sd": 0.5163977794943222,
+     "sigma_change": -0.3227486121839331,
+     "threshold": 80.0,
+     "unit": "percent",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 6,
+     "current": 20.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "limited",
+     "mean": 20.666666666666668,
+     "percent_change": -3.225806451612909,
+     "sd": 0.8164965809277259,
+     "sigma_change": -0.8164965809277276,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "needs-a-tool",
+     "threshold": 100.0,
+     "unavailable": "its command needs no-such-tool-on-this-runner, which this runner does not have; its command needs no-such-tool-on-this-runner, which this runner does not have (6 of 6 baseline samples)",
+     "unit": "count"
+    }
+   ],
+   "verdicts": {
+    "bundle": [
+     "within",
+     505.0
+    ],
+    "coverage": [
+     "within",
+     90.0
+    ],
+    "limited": [
+     "within",
+     20.0
+    ],
+    "shadow": [
+     "over",
+     51.0
+    ],
+    "steady": [
+     "within",
+     9.8
+    ]
+   }
+  },
+  "on-the-first": {
+   "baseline": [
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "run_id": "1001"
+    }
+   ],
+   "exit_code": 0,
+   "judged": [
+    {
+     "file": "budgets.yaml",
+     "id": "steady"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "bundle"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "coverage"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "limited"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "shadow"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "needs-a-tool"
+    }
+   ],
+   "rows": [
+    {
+     "baseline_n": 1,
+     "current": 50.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "shadow",
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 1,
+     "current": 10.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "steady",
+     "threshold": 100.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 1,
+     "current": 500.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "bundle",
+     "threshold": 1000.0,
+     "unit": "bytes",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 1,
+     "current": 90.0,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "coverage",
+     "threshold": 80.0,
+     "unit": "percent",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 1,
+     "current": 20.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "limited",
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "needs-a-tool",
+     "threshold": 100.0,
+     "unavailable": "its command needs no-such-tool-on-this-runner, which this runner does not have; its command needs no-such-tool-on-this-runner, which this runner does not have (1 of 1 baseline samples)",
+     "unit": "count"
+    }
+   ],
+   "verdicts": {
+    "bundle": [
+     "within",
+     500.0
+    ],
+    "coverage": [
+     "within",
+     90.0
+    ],
+    "limited": [
+     "within",
+     20.0
+    ],
+    "shadow": [
+     "over",
+     50.0
+    ],
+    "steady": [
+     "within",
+     10.0
+    ]
+   }
+  },
+  "on-the-gap": {
+   "baseline": [
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 89.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "f09f4e7b07663a94e004c641c87b9a90dd5f6cc9",
+     "run_id": "1006"
+    },
+    {
+     "figures": {
+      "bundle": 499.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.9
+     },
+     "head_sha": "0cb493f621689caf0ad06be943bc710fa08a3f8c",
+     "run_id": "1004"
+    },
+    {
+     "figures": {
+      "bundle": 501.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "2de40d0437a971b3574e4d3e5dcfda42f6c51b3e",
+     "run_id": "1003"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "run_id": "1001"
+    }
+   ],
+   "exit_code": 0,
+   "judged": [
+    {
+     "file": "budgets.yaml",
+     "id": "steady"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "bundle"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "coverage"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "limited"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "shadow"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "needs-a-tool"
+    }
+   ],
+   "rows": [
+    {
+     "baseline_n": 4,
+     "current": 50.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "shadow",
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 4,
+     "current": 10.2,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "steady",
+     "threshold": 100.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 4,
+     "current": 502.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "bundle",
+     "threshold": 1000.0,
+     "unit": "bytes",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 4,
+     "current": 90.0,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "coverage",
+     "threshold": 80.0,
+     "unit": "percent",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 4,
+     "current": 22.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "limited",
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "needs-a-tool",
+     "threshold": 100.0,
+     "unavailable": "its command needs no-such-tool-on-this-runner, which this runner does not have; its command needs no-such-tool-on-this-runner, which this runner does not have (4 of 4 baseline samples)",
+     "unit": "count"
+    }
+   ],
+   "verdicts": {
+    "bundle": [
+     "within",
+     502.0
+    ],
+    "coverage": [
+     "within",
+     90.0
+    ],
+    "limited": [
+     "within",
+     22.0
+    ],
+    "shadow": [
+     "over",
+     50.0
+    ],
+    "steady": [
+     "within",
+     10.2
+    ]
+   }
+  },
+  "on-the-last": {
+   "baseline": [
+    {
+     "figures": {
+      "bundle": 641.0,
+      "coverage": 90.0,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 9.9
+     },
+     "head_sha": "4b742805479a42957d8cd9cffa972879788a6d80",
+     "run_id": "1021"
+    },
+    {
+     "figures": {
+      "bundle": 640.0,
+      "coverage": 90.5,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "c72da578111f2eedbc69111c040056369ebe48b1",
+     "run_id": "1020"
+    },
+    {
+     "figures": {
+      "bundle": 642.0,
+      "coverage": 90.0,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "edaf5d6c07af3f92dcd902661f23d5d038235390",
+     "run_id": "1018"
+    },
+    {
+     "figures": {
+      "bundle": 640.0,
+      "coverage": 89.5,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 10.0
+     },
+     "head_sha": "66004385662a9d78118a714b32f886be55624e01",
+     "run_id": "1016"
+    },
+    {
+     "figures": {
+      "bundle": 639.0,
+      "coverage": 90.0,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 9.9
+     },
+     "head_sha": "7d56ff31cfa92f15ea3425394c9d912dabc421da",
+     "run_id": "1015"
+    },
+    {
+     "figures": {
+      "bundle": 641.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+     "run_id": "1013"
+    },
+    {
+     "figures": {
+      "bundle": 640.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+     "run_id": "1012"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.8
+     },
+     "head_sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+     "run_id": "1010"
+    },
+    {
+     "figures": {
+      "bundle": 502.0,
+      "coverage": 91.0,
+      "limited": 22.0,
+      "shadow": 50.0,
+      "steady": 10.2
+     },
+     "head_sha": "625b3e192d627704ded85efbd2db140b6a6d4dd1",
+     "run_id": "1007"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 89.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "f09f4e7b07663a94e004c641c87b9a90dd5f6cc9",
+     "run_id": "1006"
+    },
+    {
+     "figures": {
+      "bundle": 499.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.9
+     },
+     "head_sha": "0cb493f621689caf0ad06be943bc710fa08a3f8c",
+     "run_id": "1004"
+    },
+    {
+     "figures": {
+      "bundle": 501.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "2de40d0437a971b3574e4d3e5dcfda42f6c51b3e",
+     "run_id": "1003"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "run_id": "1001"
+    }
+   ],
+   "exit_code": 0,
+   "judged": [
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 10.415459056640216,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:21:00Z",
+       "sha": "4b742805479a42957d8cd9cffa972879788a6d80",
+       "summary": "base 13"
+      },
+      "low": 9.584540943359784,
+      "mean": 10.0,
+      "measurements": 13,
+      "noise": "measured",
+      "sd": 0.10801234497346394,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "steady"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:12:00Z",
+       "sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+       "summary": "base 7"
+      },
+      "from": "WHEN",
+      "high": 673.2932889271368,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:21:00Z",
+       "sha": "4b742805479a42957d8cd9cffa972879788a6d80",
+       "summary": "base 13"
+      },
+      "low": 607.5638539300061,
+      "mean": 640.4285714285714,
+      "measurements": 7,
+      "noise": "floor",
+      "sd": 6.404285714285715,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "bundle",
+     "regression": {
+      "amount": 140.09523809523813,
+      "gradual": false,
+      "noise_ratio": 28.000380698581907,
+      "normal": {
+       "mean": 500.3333333333333,
+       "measurements": 6,
+       "noise": 5.003333333333333
+      },
+      "opened_at": "WHEN",
+      "percent": 28.000380698581907,
+      "state": "open",
+      "suspects": {
+       "commits": [
+        {
+         "author": "fixture",
+         "committed_at": "2026-10-01T00:12:00Z",
+         "sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+         "summary": "base 7"
+        }
+       ],
+       "total": 1
+      }
+     }
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 93.58158588064516,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:21:00Z",
+       "sha": "4b742805479a42957d8cd9cffa972879788a6d80",
+       "summary": "base 13"
+      },
+      "low": 86.64918335012406,
+      "mean": 90.11538461538461,
+      "measurements": 13,
+      "noise": "floor",
+      "sd": 0.9011538461538462,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "coverage"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 23.117253261097375,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:21:00Z",
+       "sha": "4b742805479a42957d8cd9cffa972879788a6d80",
+       "summary": "base 13"
+      },
+      "low": 18.11351596967186,
+      "mean": 20.615384615384617,
+      "measurements": 13,
+      "noise": "measured",
+      "sd": 0.6504436355879909,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "limited"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 52.162847272779594,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:21:00Z",
+       "sha": "4b742805479a42957d8cd9cffa972879788a6d80",
+       "summary": "base 13"
+      },
+      "low": 48.29869118875887,
+      "mean": 50.23076923076923,
+      "measurements": 13,
+      "noise": "floor",
+      "sd": 0.5023076923076923,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "shadow"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "needs-a-tool"
+    }
+   ],
+   "rows": [
+    {
+     "baseline_n": 13,
+     "current": 50.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "shadow",
+     "mean": 50.230769230769226,
+     "percent_change": -0.4594180704440955,
+     "sd": 0.43852900965351455,
+     "sigma_change": -0.5262348115842076,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 13,
+     "current": 9.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "steady",
+     "mean": 10.000000000000002,
+     "percent_change": -10.000000000000016,
+     "sd": 0.10801234497346394,
+     "sigma_change": -9.258200997725565,
+     "threshold": 100.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 13,
+     "current": 500.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "bundle",
+     "mean": 575.7692307692307,
+     "percent_change": -13.159652638610547,
+     "sd": 72.69818182750956,
+     "sigma_change": -1.0422438204714364,
+     "threshold": 1000.0,
+     "unit": "bytes",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 13,
+     "current": 90.0,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "coverage",
+     "mean": 90.11538461538461,
+     "percent_change": -0.1280409731113932,
+     "sd": 0.4160251471689218,
+     "sigma_change": -0.27735009811260936,
+     "threshold": 80.0,
+     "unit": "percent",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 13,
+     "current": 21.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "limited",
+     "mean": 20.615384615384617,
+     "percent_change": 1.865671641791038,
+     "sd": 0.6504436355879909,
+     "sigma_change": 0.5913123959890805,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "needs-a-tool",
+     "threshold": 100.0,
+     "unavailable": "its command needs no-such-tool-on-this-runner, which this runner does not have; its command needs no-such-tool-on-this-runner, which this runner does not have (13 of 13 baseline samples)",
+     "unit": "count"
+    }
+   ],
+   "verdicts": {
+    "bundle": [
+     "within",
+     500.0
+    ],
+    "coverage": [
+     "within",
+     90.0
+    ],
+    "limited": [
+     "within",
+     21.0
+    ],
+    "shadow": [
+     "over",
+     50.0
+    ],
+    "steady": [
+     "within",
+     9.0
+    ]
+   }
+  },
+  "on-the-third": {
+   "baseline": [
+    {
+     "figures": {
+      "bundle": 499.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.9
+     },
+     "head_sha": "0cb493f621689caf0ad06be943bc710fa08a3f8c",
+     "run_id": "1004"
+    },
+    {
+     "figures": {
+      "bundle": 501.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "2de40d0437a971b3574e4d3e5dcfda42f6c51b3e",
+     "run_id": "1003"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "run_id": "1001"
+    }
+   ],
+   "exit_code": 0,
+   "judged": [
+    {
+     "file": "budgets.yaml",
+     "id": "steady"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "bundle"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "coverage"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "limited"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "shadow"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "needs-a-tool"
+    }
+   ],
+   "rows": [
+    {
+     "baseline_n": 3,
+     "current": 51.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "shadow",
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 3,
+     "current": 10.1,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "steady",
+     "threshold": 100.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 3,
+     "current": 499.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "bundle",
+     "threshold": 1000.0,
+     "unit": "bytes",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 3,
+     "current": 90.0,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "coverage",
+     "threshold": 80.0,
+     "unit": "percent",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 3,
+     "current": 20.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "limited",
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "needs-a-tool",
+     "threshold": 100.0,
+     "unavailable": "its command needs no-such-tool-on-this-runner, which this runner does not have; its command needs no-such-tool-on-this-runner, which this runner does not have (3 of 3 baseline samples)",
+     "unit": "count"
+    }
+   ],
+   "verdicts": {
+    "bundle": [
+     "within",
+     499.0
+    ],
+    "coverage": [
+     "within",
+     90.0
+    ],
+    "limited": [
+     "within",
+     20.0
+    ],
+    "shadow": [
+     "over",
+     51.0
+    ],
+    "steady": [
+     "within",
+     10.1
+    ]
+   }
+  },
+  "regresses": {
+   "baseline": [
+    {
+     "figures": {
+      "bundle": 641.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+     "run_id": "1013"
+    },
+    {
+     "figures": {
+      "bundle": 640.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "876e38b817c37d07ca11d647cfcd06e693aecdc3",
+     "run_id": "1012"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.8
+     },
+     "head_sha": "333a3f3d83ea7942d91778257b1bda8a03ceab96",
+     "run_id": "1010"
+    },
+    {
+     "figures": {
+      "bundle": 502.0,
+      "coverage": 91.0,
+      "limited": 22.0,
+      "shadow": 50.0,
+      "steady": 10.2
+     },
+     "head_sha": "625b3e192d627704ded85efbd2db140b6a6d4dd1",
+     "run_id": "1007"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 89.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "f09f4e7b07663a94e004c641c87b9a90dd5f6cc9",
+     "run_id": "1006"
+    },
+    {
+     "figures": {
+      "bundle": 499.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 51.0,
+      "steady": 9.9
+     },
+     "head_sha": "0cb493f621689caf0ad06be943bc710fa08a3f8c",
+     "run_id": "1004"
+    },
+    {
+     "figures": {
+      "bundle": 501.0,
+      "coverage": 90.5,
+      "limited": 21.0,
+      "shadow": 50.0,
+      "steady": 10.1
+     },
+     "head_sha": "2de40d0437a971b3574e4d3e5dcfda42f6c51b3e",
+     "run_id": "1003"
+    },
+    {
+     "figures": {
+      "bundle": 500.0,
+      "coverage": 90.0,
+      "limited": 20.0,
+      "shadow": 50.0,
+      "steady": 10.0
+     },
+     "head_sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "run_id": "1001"
+    }
+   ],
+   "exit_code": 1,
+   "judged": [
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 10.599763029254646,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:13:00Z",
+       "sha": "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+       "summary": "base 8"
+      },
+      "low": 9.425236970745352,
+      "mean": 10.0125,
+      "measurements": 8,
+      "noise": "measured",
+      "sd": 0.12464234547582204,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "steady"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 841.1143804828248,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:13:00Z",
+       "sha": "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+       "summary": "base 8"
+      },
+      "low": 229.63561951717526,
+      "mean": 535.375,
+      "measurements": 8,
+      "noise": "measured",
+      "sd": 64.89098000272676,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "bundle"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 94.43676089514075,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:13:00Z",
+       "sha": "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+       "summary": "base 8"
+      },
+      "low": 85.93823910485925,
+      "mean": 90.1875,
+      "measurements": 8,
+      "noise": "floor",
+      "sd": 0.901875,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "coverage"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 24.130531561740106,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:13:00Z",
+       "sha": "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+       "summary": "base 8"
+      },
+      "low": 17.119468438259894,
+      "mean": 20.625,
+      "measurements": 8,
+      "noise": "measured",
+      "sd": 0.7440238091428449,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "limited"
+    },
+    {
+     "baseline": {
+      "first": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:01:00Z",
+       "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+       "summary": "base 1"
+      },
+      "from": "WHEN",
+      "high": 52.61757155903892,
+      "last": {
+       "author": "fixture",
+       "committed_at": "2026-10-01T00:13:00Z",
+       "sha": "c179b5f36cd2f360a6afb310c83caa8cbdf34510",
+       "summary": "base 8"
+      },
+      "low": 47.88242844096108,
+      "mean": 50.25,
+      "measurements": 8,
+      "noise": "floor",
+      "sd": 0.5025000000000001,
+      "to": "WHEN"
+     },
+     "file": "budgets.yaml",
+     "id": "shadow"
+    },
+    {
+     "file": "budgets.yaml",
+     "id": "needs-a-tool"
+    }
+   ],
+   "rows": [
+    {
+     "baseline_n": 8,
+     "current": 70.0,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "flag": true,
+     "id": "coverage",
+     "mean": 90.1875,
+     "percent_change": -22.383922383922382,
+     "sd": 0.45806269065645216,
+     "sigma_change": -44.071478449967586,
+     "threshold": 80.0,
+     "unit": "percent",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 8,
+     "current": 50.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": true,
+     "id": "limited",
+     "mean": 20.625,
+     "percent_change": 142.42424242424244,
+     "sd": 0.7440238091428449,
+     "sigma_change": 39.48126342064452,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 8,
+     "current": 50.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "shadow",
+     "mean": 50.25,
+     "percent_change": -0.4975124378109453,
+     "sd": 0.4629100498862757,
+     "sigma_change": -0.5400617248673217,
+     "threshold": 40.0,
+     "unit": "count",
+     "verdict": "over"
+    },
+    {
+     "baseline_n": 8,
+     "current": 13.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": true,
+     "id": "steady",
+     "mean": 10.0125,
+     "percent_change": 29.837702871410748,
+     "sd": 0.12464234547582205,
+     "sigma_change": 23.968579767936987,
+     "threshold": 100.0,
+     "unit": "count",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 8,
+     "current": 641.0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "bundle",
+     "mean": 535.375,
+     "percent_change": 19.729161802474902,
+     "sd": 64.89098000272678,
+     "sigma_change": 1.6277300789040563,
+     "threshold": 1000.0,
+     "unit": "bytes",
+     "verdict": "within"
+    },
+    {
+     "baseline_n": 0,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "flag": false,
+     "id": "needs-a-tool",
+     "threshold": 100.0,
+     "unavailable": "its command needs no-such-tool-on-this-runner, which this runner does not have; its command needs no-such-tool-on-this-runner, which this runner does not have (8 of 8 baseline samples)",
+     "unit": "count"
+    }
+   ],
+   "verdicts": {
+    "bundle": [
+     "within",
+     641.0
+    ],
+    "coverage": [
+     "over",
+     70.0
+    ],
+    "limited": [
+     "over",
+     50.0
+    ],
+    "shadow": [
+     "over",
+     50.0
+    ],
+    "steady": [
+     "within",
+     13.0
+    ]
+   }
+  }
+ },
+ "rerun_pack": "{\"schema_version\": 1, \"repository\": \"owner/repo\", \"base_ref\": \"main\", \"commits\": [{\"sha\": \"8aaf540a8d845806348ed69cb646e8f5786d0d72\", \"summary\": \"base 1\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:01:00Z\"}, {\"sha\": \"2de40d0437a971b3574e4d3e5dcfda42f6c51b3e\", \"summary\": \"base 2\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:03:00Z\"}, {\"sha\": \"0cb493f621689caf0ad06be943bc710fa08a3f8c\", \"summary\": \"base 3\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:04:00Z\"}, {\"sha\": \"f09f4e7b07663a94e004c641c87b9a90dd5f6cc9\", \"summary\": \"base 4\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:06:00Z\"}, {\"sha\": \"625b3e192d627704ded85efbd2db140b6a6d4dd1\", \"summary\": \"base 5\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:08:00Z\"}, {\"sha\": \"333a3f3d83ea7942d91778257b1bda8a03ceab96\", \"summary\": \"base 6\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:10:00Z\"}, {\"sha\": \"876e38b817c37d07ca11d647cfcd06e693aecdc3\", \"summary\": \"base 7\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:12:00Z\"}, {\"sha\": \"c179b5f36cd2f360a6afb310c83caa8cbdf34510\", \"summary\": \"base 8\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:13:00Z\"}, {\"sha\": \"7d56ff31cfa92f15ea3425394c9d912dabc421da\", \"summary\": \"base 9\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:15:00Z\"}, {\"sha\": \"66004385662a9d78118a714b32f886be55624e01\", \"summary\": \"base 10\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:16:00Z\"}, {\"sha\": \"edaf5d6c07af3f92dcd902661f23d5d038235390\", \"summary\": \"base 11\", \"author\": \"fixture\", \"committed_at\": \"2026-10-01T00:18:00Z\"}], \"budgets\": [{\"id\": \"steady\", \"file\": \"budgets.yaml\", \"description\": null, \"labels\": [], \"measure\": \"reported\", \"command\": [\"bash\", \"-c\", \"echo \\\"{\\\\\\\"value\\\\\\\": ${FIGURE_steady:-$(cat values/steady)}}\\\" > \\\"$ONEBUDGETSPEC_RESULT\\\"\"], \"unit\": \"count\", \"direction\": \"max\", \"threshold\": 100.0, \"timeout_seconds\": null}, {\"id\": \"bundle\", \"file\": \"budgets.yaml\", \"description\": null, \"labels\": [], \"measure\": \"reported\", \"command\": [\"bash\", \"-c\", \"echo \\\"{\\\\\\\"value\\\\\\\": ${FIGURE_bundle:-$(cat values/bundle)}}\\\" > \\\"$ONEBUDGETSPEC_RESULT\\\"\"], \"unit\": \"bytes\", \"direction\": \"max\", \"threshold\": 1000.0, \"timeout_seconds\": null}, {\"id\": \"coverage\", \"file\": \"budgets.yaml\", \"description\": null, \"labels\": [], \"measure\": \"reported\", \"command\": [\"bash\", \"-c\", \"echo \\\"{\\\\\\\"value\\\\\\\": ${FIGURE_coverage:-$(cat values/coverage)}}\\\" > \\\"$ONEBUDGETSPEC_RESULT\\\"\"], \"unit\": \"percent\", \"direction\": \"min\", \"threshold\": 80.0, \"timeout_seconds\": null}, {\"id\": \"limited\", \"file\": \"budgets.yaml\", \"description\": null, \"labels\": [], \"measure\": \"reported\", \"command\": [\"bash\", \"-c\", \"echo \\\"{\\\\\\\"value\\\\\\\": ${FIGURE_limited:-$(cat values/limited)}}\\\" > \\\"$ONEBUDGETSPEC_RESULT\\\"\"], \"unit\": \"count\", \"direction\": \"max\", \"threshold\": 40.0, \"timeout_seconds\": null}, {\"id\": \"shadow\", \"file\": \"budgets.yaml\", \"description\": null, \"labels\": [\"provisional\"], \"measure\": \"reported\", \"command\": [\"bash\", \"-c\", \"echo \\\"{\\\\\\\"value\\\\\\\": ${FIGURE_shadow:-$(cat values/shadow)}}\\\" > \\\"$ONEBUDGETSPEC_RESULT\\\"\"], \"unit\": \"count\", \"direction\": \"max\", \"threshold\": 40.0, \"timeout_seconds\": null}, {\"id\": \"needs-a-tool\", \"file\": \"budgets.yaml\", \"description\": null, \"labels\": [], \"measure\": \"reported\", \"command\": [\"no-such-tool-on-this-runner\"], \"unit\": \"count\", \"direction\": \"max\", \"threshold\": 100.0, \"timeout_seconds\": null}], \"catalogs\": [[0, 1, 2, 3, 4, 5]], \"reasons\": [\"its command needs no-such-tool-on-this-runner, which this runner does not have\"], \"links\": [], \"carried\": [], \"earlier\": [], \"runs\": [{\"commit\": 0, \"run_id\": \"1001\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1001\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 10.0], [1, 500.0], [2, 90.0], [3, 20.0], [4, 50.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 1, \"run_id\": \"1003\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1003\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 10.1], [1, 501.0], [2, 90.5], [3, 21.0], [4, 50.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 2, \"run_id\": \"1004\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1004\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 9.9], [1, 499.0], [2, 90.0], [3, 20.0], [4, 51.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 3, \"run_id\": \"1006\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1006\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 10.0], [1, 500.0], [2, 89.5], [3, 21.0], [4, 50.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 4, \"run_id\": \"1007\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1007\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 10.2], [1, 502.0], [2, 91.0], [3, 22.0], [4, 50.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 5, \"run_id\": \"1010\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1010\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 9.8], [1, 500.0], [2, 90.0], [3, 20.0], [4, 51.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 6, \"run_id\": \"1012\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1012\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 10.0], [1, 640.0], [2, 90.5], [3, 21.0], [4, 50.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 7, \"run_id\": \"1013\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1013\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 10.1], [1, 641.0], [2, 90.0], [3, 20.0], [4, 50.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 8, \"run_id\": \"1015\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1015\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 9.9], [1, 639.0], [2, 90.0], [3, 21.0], [4, 50.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 9, \"run_id\": \"1016\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1016\", \"attempt\": 1, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 10.0], [1, 640.0], [2, 89.5], [3, 20.0], [4, 51.0]], \"unavailable\": [[5, 0]]}, {\"commit\": 10, \"run_id\": \"1018\", \"run_url\": \"https://github.com/owner/repo/actions/runs/1018\", \"attempt\": 2, \"completed_at\": \"WHEN\", \"catalog\": 0, \"results\": [[0, 11.0], [1, 642.0], [2, 90.0], [3, 21.0], [4, 50.0]], \"unavailable\": [[5, 0]]}]}"
+}

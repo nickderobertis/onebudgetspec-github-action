@@ -6,20 +6,21 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use onebudgetspec_core::ListedBudget;
-use onebudgetspec_core::comparison::{BudgetRun, RollingHistory, validate_history};
+use onebudgetspec_core::comparison::{BudgetRun, validate_history};
 use onebudgetspec_core::delivery::{DeliveryResult, HistoricalFlag, PublishRequest};
-use onebudgetspec_core::history::{BaseHistory, Commit, PACK_LIMIT_BYTES};
+use onebudgetspec_core::history::{BaseHistory, CheckpointSetup, Commit, HistoryUpdate};
 use onebudgetspec_core::measured::{
     self, MeasuredComparison, MeasuredInput, MeasuredList, MeasuredRun,
 };
 use onevcs::host_query::RepositorySlug;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::catalog;
 use crate::checkout;
 use crate::cli::{Mode, ReportArgs, ReproduceArgs};
 use crate::finish;
-use crate::history::{self, Prior};
+use crate::history::{self, Checkpoint, Found, Prior};
 use crate::host::Reader;
 use crate::job_log::{self, JobLog};
 use crate::merged::{self, Listing};
@@ -27,11 +28,8 @@ use crate::proxy::{self, Wiring};
 use crate::rows::{self, Asked, SavedResults, Taken};
 use crate::saved::NO_SAVED_RESULT;
 use crate::settings;
-use crate::state::{self, Destination, Failure, Phases, RollingDecision, file};
+use crate::state::{self, Destination, Failure, Phases, file};
 use crate::tools;
-
-/// Why a base run leaves the history as it found it.
-const NOTHING_MEASURED: &str = "no rolling file saved: this run completed no measurement, so the next base run reads the one before it";
 
 /// The current time as Unix seconds.
 pub fn now() -> f64 {
@@ -303,9 +301,10 @@ pub fn run(args: &ReportArgs) -> Result<ExitCode, Failure> {
     answer
 }
 
-/// What the base history read gave this run: the file before, the branch's commits from the
-/// checkout, and what the plugin's read cost.
+/// What the base history read gave this run: what it found, the file before, the branch's
+/// commits from the checkout, and what the plugin's read cost.
 struct Read {
+    found: Found,
     prior: Option<(Vec<u8>, Prior)>,
     commits: Vec<Commit>,
     cost: Value,
@@ -339,35 +338,21 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
         &mut phases,
         log,
     );
-    current.analysis = settings::project().map_err(|reason| refused_settings(&reason))?;
+    let settings::Checkout {
+        analysis,
+        checkpoints,
+    } = settings::checkout().map_err(|reason| refused_settings(&reason))?;
+    current.analysis = analysis;
 
     let phase_start = now();
     let read = read_and_fill(
         &config,
+        checkpoints,
         (&wiring, &mut reader, &mut listing),
-        &state_directory,
         &mut diagnostics,
     )?;
     phases.archive += now() - phase_start;
     diagnostics.extend(mode_diagnostics(args, &main_artifact(args, &own)));
-    let rolling_decision = decide_rolling(
-        &config,
-        &current.run,
-        invocation_exit,
-        &own,
-        read.prior.is_some(),
-    );
-    let rolling = (rolling_decision == RollingDecision::Settled && args.mode == Mode::Base)
-        .then(|| {
-            rolling_history(
-                read.prior(),
-                &current.run,
-                invocation_exit,
-                &mut diagnostics,
-            )
-        })
-        .flatten();
-    write_rolling(out, rolling.as_ref())?;
     state::write_json(&out.join(file::BUDGET_RUN), &current)?;
     let history = history::base_history(
         &args.repo,
@@ -387,7 +372,7 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
         diagnostics: &diagnostics,
         invocation: (invocation_exit, invocation_reason.as_deref()),
         read: &read,
-        rolling: rolling_decision,
+        checkpoints,
         settings_line: Some(&judged.log_line),
     }
     .to_json();
@@ -402,7 +387,8 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
 }
 
 /// The state directory, emptied of an earlier run's request log, the run's wiring, and an empty
-/// directory for the compact history.
+/// directory for the checkpoint. A reused `--out` loses the history files only a base push of
+/// this release or an earlier one saved.
 fn prepared(args: &ReportArgs) -> Result<(PathBuf, Wiring), Failure> {
     let state_directory = state::state_directory(&args.out);
     std::fs::create_dir_all(&state_directory).map_err(|error| {
@@ -413,6 +399,9 @@ fn prepared(args: &ReportArgs) -> Result<(PathBuf, Wiring), Failure> {
     })?;
     if let Some(history_out) = &args.history_out {
         reset_history_out(history_out)?;
+    }
+    for saved in [file::UPDATE, file::ROLLING] {
+        remove_earlier(&args.out.join(saved), "--out")?;
     }
     let wiring = fresh_wiring(&state_directory)?;
     Ok((state_directory, wiring))
@@ -449,7 +438,7 @@ struct Continuation<'a> {
     diagnostics: &'a [String],
     invocation: (Option<i32>, Option<&'a str>),
     read: &'a Read,
-    rolling: RollingDecision,
+    checkpoints: CheckpointSetup,
     settings_line: Option<&'a str>,
 }
 
@@ -470,7 +459,8 @@ impl Continuation<'_> {
             "deny_credentials": denies_credentials(args.mode),
             "history_cost": self.read.cost,
             "run_own": args.mode != Mode::Privileged && !args.collect_only,
-            "rolling": self.rolling.name(),
+            "checkpoint": self.checkpoint(),
+            "checkpoint_every": self.checkpoints.every(),
             "collect_only": args.collect_only,
             "base": args.mode == Mode::Base,
             "base_ref": args.base_ref,
@@ -480,28 +470,47 @@ impl Continuation<'_> {
             "settings_line": self.settings_line,
         })
     }
+
+    /// Whether this push saves a checkpoint, counting its own commit once: the read counted it
+    /// where it read at that commit, as the action has it do.
+    fn checkpoint(&self) -> Checkpoint {
+        let head = &self.config.head_sha;
+        let own_commits = usize::from(!self.read.commits.iter().any(|commit| commit.sha == *head));
+        Checkpoint::decide(&self.read.found, self.checkpoints.every(), own_commits)
+    }
 }
 
-/// Read the base history, and on a base push fill in what it is missing, saving the runs
-/// gathered for `finish`.
+/// Read the base history, and on a base push fill in what it is missing, saving the runs filled
+/// in beside the results: until a checkpoint holds them, that is how they reach a reader.
 fn read_and_fill(
     config: &Config<'_>,
+    checkpoints: CheckpointSetup,
     (wiring, reader, listing): (&Wiring, &mut Reader<'_>, &mut Listing),
-    state_directory: &Path,
     diagnostics: &mut Vec<String>,
 ) -> Result<Read, Failure> {
     let args = config.args;
-    let read = read_history(config, wiring, reader, diagnostics);
-    if args.mode == Mode::Base && reads_host(config) && !read.commits.is_empty() {
-        let gathered =
-            history::gather(reader, listing, &args.base_ref, &read.commits, read.prior());
-        diagnostics.extend(gathered.notes);
-        state::write_json(&state_directory.join(file::GATHERED), &gathered.runs)?;
+    let read = read_history(config, checkpoints, wiring, reader, diagnostics);
+    if args.mode != Mode::Base {
+        return Ok(read);
     }
+    let gathered = if reads_host(config) && !read.commits.is_empty() {
+        history::gather(reader, listing, &args.base_ref, &read.commits, read.prior())
+    } else {
+        history::Gathered::default()
+    };
+    diagnostics.extend(gathered.notes);
+    let update = HistoryUpdate::new(&args.repo, &args.base_ref, &config.head_sha, gathered.runs);
+    state::write_json(&args.out.join(file::UPDATE), &update)?;
     Ok(read)
 }
 
 impl Read {
+    /// Record that there is no history to read, and why, in the report and for the checkpoint.
+    fn unavailable(&mut self, reason: String, diagnostics: &mut Vec<String>) {
+        diagnostics.push(format!("baseline unavailable: {reason}"));
+        self.found = Found::Unavailable { reason };
+    }
+
     fn prior(&self) -> Option<&Prior> {
         self.prior.as_ref().map(|(_, prior)| prior)
     }
@@ -514,7 +523,7 @@ fn prior_path(args: &ReportArgs) -> PathBuf {
         .unwrap_or_else(|| state::state_directory(&args.out).join(file::PRIOR))
 }
 
-/// Empty `directory` of an earlier run's compact file, so only this run's can be uploaded.
+/// Empty `directory` of an earlier run's checkpoint, so only this run's can be uploaded.
 fn reset_history_out(directory: &Path) -> Result<(), Failure> {
     std::fs::create_dir_all(directory).map_err(|error| {
         Failure::output(format!(
@@ -522,11 +531,15 @@ fn reset_history_out(directory: &Path) -> Result<(), Failure> {
             directory.display()
         ))
     })?;
-    let path = directory.join(file::PACK);
-    match std::fs::remove_file(&path) {
+    remove_earlier(&directory.join(file::PACK), "--history-out")
+}
+
+/// Remove the file an earlier run saved at `path`, in the directory `flag` names.
+fn remove_earlier(path: &Path, flag: &str) -> Result<(), Failure> {
+    match std::fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             Err(Failure::output(format!(
-                "cannot reset {}: {error}; choose a writable --history-out",
+                "cannot reset {}: {error}; choose a writable {flag}",
                 path.display()
             )))
         }
@@ -735,12 +748,14 @@ fn reads_host(config: &Config<'_>) -> bool {
 /// there is none, the branch's commits from the checkout, and the plugin's `QueryCost`.
 fn read_history(
     config: &Config<'_>,
+    checkpoints: CheckpointSetup,
     wiring: &Wiring,
     reader: &mut Reader<'_>,
     diagnostics: &mut Vec<String>,
 ) -> Read {
     let args = config.args;
     let mut read = Read {
+        found: Found::NoCheckpoint,
         prior: None,
         commits: Vec::new(),
         cost: Value::Null,
@@ -754,43 +769,65 @@ fn read_history(
     }
     match checkout::base_commits(&config.base_sha) {
         Ok(commits) => read.commits = commits,
-        Err(reason) => diagnostics.push(format!(
-            "baseline unavailable: the base branch's commits cannot be read at {}: {reason}",
-            config.base_sha
-        )),
+        Err(reason) => {
+            read.unavailable(
+                format!(
+                    "the base branch's commits cannot be read at {}: {reason}; check out full history",
+                    config.base_sha
+                ),
+                diagnostics,
+            );
+            return read;
+        }
     }
     let path = if let Some(saved) = &args.saved_history {
-        Some(saved.clone())
+        saved.clone()
     } else {
-        let answer = this_workflow(config, reader)
-            .and_then(|workflow| read_host_history(config, wiring, workflow, diagnostics));
-        match answer {
-            Ok((path, cost)) => {
-                read.cost = cost;
-                path
+        let answer = this_workflow(config, reader).and_then(|workflow| {
+            read_host_history(config, checkpoints, wiring, workflow, diagnostics)
+        });
+        let (outcome, commits_after) = match answer {
+            Ok(answer) => {
+                read.cost = answer.cost["rest_requests"].clone();
+                (answer.outcome, answer.commits_after_checkpoint)
             }
-            Err(reason) => {
-                diagnostics.push(format!("baseline unavailable: {reason}"));
-                None
+            Err(reason) => (Outcome::Unavailable { reason }, None),
+        };
+        match outcome {
+            Outcome::Available => {
+                read.found = commits_after.map_or(Found::NoCheckpoint, |commits_after| {
+                    Found::Checkpoint { commits_after }
+                });
+            }
+            Outcome::Empty { reason } => {
+                diagnostics.push(format!("no baseline yet: {reason}"));
+                return read;
+            }
+            Outcome::Unavailable { reason } => {
+                read.unavailable(reason, diagnostics);
+                return read;
             }
         }
-    };
-    let Some(path) = path else {
-        return read;
+        prior_path(args)
     };
     let parsed = history::read_prior(&path).map(|parsed| {
         parsed.and_then(|(bytes, prior)| proven(config, &prior).map(|()| (bytes, prior)))
     });
     match parsed {
         Some(Ok(prior)) => read.prior = Some(prior),
-        Some(Err(reason)) => diagnostics.push(format!(
-            "baseline unavailable: saved history {} refused: {reason}",
-            path.display()
-        )),
-        None => diagnostics.push(format!(
+        Some(Err(reason)) => read.unavailable(
+            format!("saved history {} refused: {reason}", path.display()),
+            diagnostics,
+        ),
+        // A named file that is not there holds no checkpoint, as before a repository's first one.
+        None if args.saved_history.is_some() => diagnostics.push(format!(
             "baseline unavailable: saved history {} cannot be read",
             path.display()
         )),
+        None => read.unavailable(
+            format!("saved history {} cannot be read", path.display()),
+            diagnostics,
+        ),
     }
     read
 }
@@ -837,16 +874,55 @@ fn proven(config: &Config<'_>, prior: &Prior) -> Result<(), String> {
     }
 }
 
-/// Ask the plugin for the base history: the newest compact file, else the 20-commit file.
+/// The plugin's answer to `history`, of which this reads what follows.
+#[derive(Deserialize)]
+struct PluginAnswer {
+    #[serde(flatten)]
+    outcome: Outcome,
+    /// The base commits after the newest checkpoint, those that saved nothing included; none
+    /// with no checkpoint.
+    commits_after_checkpoint: Option<usize>,
+    /// Base commits the history does not hold.
+    #[serde(default)]
+    lost: Vec<Disclosed>,
+    /// Saved files refused.
+    #[serde(default)]
+    skipped: Vec<Disclosed>,
+    /// Its `QueryCost`.
+    #[serde(default)]
+    cost: Value,
+}
+
+/// How the plugin's read ended.
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+enum Outcome {
+    /// The history is in the file named.
+    Available,
+    /// Everything was read, and no base push has saved anything yet.
+    Empty { reason: String },
+    /// The history could not be read, or not whole.
+    Unavailable { reason: String },
+}
+
+/// One run the plugin's answer names, and why.
+#[derive(Deserialize)]
+struct Disclosed {
+    reason: String,
+}
+
+/// Ask the plugin for the base history: the newest checkpoint with the base pushes after it folded
+/// in. A base push takes every one, so the checkpoint it may save is exact; any other run at most
+/// `checkpoints.fold_limit`, past which there is no baseline rather than a partial one.
 fn read_host_history(
     config: &Config<'_>,
+    checkpoints: CheckpointSetup,
     wiring: &Wiring,
     workflow: u64,
     diagnostics: &mut Vec<String>,
-) -> Result<(Option<PathBuf>, Value), String> {
+) -> Result<PluginAnswer, String> {
     let args = config.args;
     let plugin = tools::locate(tools::PLUGIN).map_err(|failure| failure.to_string())?;
-    let path = state::state_directory(&args.out).join(file::PRIOR);
     let mut command = Command::new(plugin);
     command
         .args([
@@ -861,45 +937,41 @@ fn read_host_history(
         .args(["--artifact-name", &args.artifact_name])
         .args(["--history-artifact-name", &args.history_artifact_name])
         .arg("--output")
-        .arg(&path);
+        .arg(prior_path(args));
+    if args.mode == Mode::Base {
+        command.arg("--fold-all");
+    } else {
+        command.args(["--fold-limit", &checkpoints.fold_limit().to_string()]);
+    }
     proxy::wire(&mut command, wiring, merged::PHASE, false);
     let output = command
         .output()
         .map_err(|error| format!("cannot run the history plugin: {error}"))?;
-    let answer: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
+    let answer: PluginAnswer = serde_json::from_slice(&output.stdout).map_err(|error| {
         format!(
             "the history plugin answered unreadably ({error}): {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )
     })?;
-    let cost = answer["cost"]["rest_requests"].clone();
-    for (list, what) in [
-        ("lost", "history entries lost"),
-        ("skipped", "history runs refused"),
+    for (items, what) in [
+        (&answer.lost, "history entries lost"),
+        (&answer.skipped, "history runs refused"),
     ] {
-        let items = answer[list].as_array().map_or(&[][..], Vec::as_slice);
         diagnostics.extend(
             grouped_reasons(items)
                 .into_iter()
                 .map(|(reason, count)| format!("{count} {what}: {reason}")),
         );
     }
-    if answer["status"] != "available" {
-        let reason = answer["reason"]
-            .as_str()
-            .unwrap_or("the history plugin named no reason");
-        diagnostics.push(format!("baseline unavailable: {reason}"));
-        return Ok((None, cost));
-    }
-    Ok((Some(path), cost))
+    Ok(answer)
 }
 
 /// Each distinct reason the plugin gave, first seen first, with how many items gave it. The run
 /// ids and commits stay in the plugin's answer; the report reads one line per reason.
-fn grouped_reasons(items: &[Value]) -> Vec<(&str, usize)> {
+fn grouped_reasons(items: &[Disclosed]) -> Vec<(&str, usize)> {
     let mut grouped: Vec<(&str, usize)> = Vec::new();
     for item in items {
-        let reason = item["reason"].as_str().unwrap_or_default();
+        let reason = item.reason.as_str();
         match grouped.iter_mut().find(|(seen, _)| *seen == reason) {
             Some((_, count)) => *count += 1,
             None => grouped.push((reason, 1)),
@@ -935,104 +1007,12 @@ fn this_workflow(config: &Config<'_>, reader: &mut Reader<'_>) -> Result<u64, St
         })
 }
 
-/// Own commands run in `finish`, so only then can a base run with nothing else measured decide.
-fn decide_rolling(
-    config: &Config<'_>,
-    current: &BudgetRun,
-    invocation_exit: Option<i32>,
-    own: &[(String, PathBuf)],
-    prior_read: bool,
-) -> RollingDecision {
-    let waits = config.args.mode == Mode::Base
-        && invocation_exit.is_none()
-        && !measured(current)
-        && !own.is_empty();
-    match (waits, prior_read) {
-        (false, _) => RollingDecision::Settled,
-        (true, false) => RollingDecision::PendingFresh,
-        (true, true) => RollingDecision::PendingOnPrior,
-    }
-}
-
 /// Whether `run` holds any figure: an errored result records none.
 pub fn measured(run: &BudgetRun) -> bool {
     run.results
         .results
         .iter()
         .any(|result| result.actual.is_some())
-}
-
-/// The base job's next rolling file, if this run measured anything and it fits a reader.
-fn rolling_history(
-    prior: Option<&Prior>,
-    current: &BudgetRun,
-    invocation_exit: Option<i32>,
-    diagnostics: &mut Vec<String>,
-) -> Option<RollingHistory> {
-    if invocation_exit.is_some() || !measured(current) {
-        diagnostics.push(NOTHING_MEASURED.into());
-        return None;
-    }
-    if prior.is_none() {
-        diagnostics.push("base history starts fresh with this commit".into());
-    }
-    let rolling = match history::rolling(prior, current) {
-        Ok(rolling) => rolling,
-        Err(reason) => {
-            diagnostics.push(format!("no rolling file saved: {reason}"));
-            return None;
-        }
-    };
-    fits_a_reader(rolling, diagnostics)
-}
-
-/// `rolling`, unless its file would pass the size a reader reads, which a diagnostic then says.
-pub fn fits_a_reader(
-    rolling: RollingHistory,
-    diagnostics: &mut Vec<String>,
-) -> Option<RollingHistory> {
-    let size = serde_json::to_vec(&rolling).map_or(usize::MAX, |bytes| bytes.len());
-    if size > PACK_LIMIT_BYTES {
-        diagnostics.push(format!(
-            "{} left out: at {size} bytes it would pass the {PACK_LIMIT_BYTES} bytes a reader reads; {} holds this history",
-            file::ROLLING,
-            file::PACK
-        ));
-        return None;
-    }
-    Some(rolling)
-}
-
-/// Settle the rolling file `report` left to `finish`, now that the own commands have run. A
-/// prior history extends through the file before, which `finish` reads again.
-pub fn settle_pending_rolling(
-    out: &Path,
-    decision: RollingDecision,
-    prior: Option<&Prior>,
-    current: &BudgetRun,
-    own_check_exit: Option<i32>,
-    diagnostics: &mut Vec<String>,
-) -> Result<(), Failure> {
-    let prior = match decision {
-        RollingDecision::Settled => return Ok(()),
-        RollingDecision::PendingFresh => None,
-        RollingDecision::PendingOnPrior => prior,
-    };
-    let rolling = rolling_history(prior, current, own_check_exit, diagnostics);
-    write_rolling(out, rolling.as_ref())
-}
-
-fn write_rolling(out: &Path, rolling: Option<&RollingHistory>) -> Result<(), Failure> {
-    let path = out.join(file::ROLLING);
-    match rolling {
-        Some(history) => state::write_json(&path, history),
-        None => match std::fs::remove_file(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Failure::output(
-                format!("cannot replace {}: {error}", path.display()),
-            )),
-            _ => Ok(()),
-        },
-    }
 }
 
 /// Hand the rendered report to the plugin, over the reporter protocol core defines.
