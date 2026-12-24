@@ -1,6 +1,7 @@
 """Record one complete report job's traffic, for `action-report-github-api-requests-per-run`.
 
-The workload: 49 budget rows, a rolling file of 20 commits and a retried rate-limit response, through
+The workload: 49 budget rows, a retried rate-limit response and a base history of 20 commits as far from
+its checkpoint as the default settings let it get, 9 base pushes after one of 11 commits, through
 action.yml's real steps with only external services doubled: a pull request whose test job's saved
 results settle the rows, with the 2 CI-time reads its commands make, and a base push of that pull
 request, with the merged-run reads. The other two lookups a base push can make cost fewer requests.
@@ -24,6 +25,8 @@ from harness import Host, Job, Repository, budgets_yaml, check_report, check_res
 ROWS = 49
 CI_TIME_READS = 2
 COMMITS = 20
+# The most base pushes a read folds in by default: the next one saves a checkpoint.
+AFTER_CHECKPOINT = 9
 METRIC = 'report-github-api-requests-per-run'
 TRANSFER_SERVICES = ('artifact-service', 'blob-storage', 'object-storage', 'release-host', 'package-index')
 TELEMETRY = HERE / '.telemetry' / 'report-job.json'
@@ -54,12 +57,22 @@ def saved_results():
                           for index in range(2 + CI_TIME_READS, ROWS)))
 
 
-def seeded(run, runs_heads):
-    """A rolling file of synthetic copies of one real run, one per real commit, oldest first."""
-    runs = []
-    for index, head in enumerate(runs_heads):
-        runs.append({**run, 'head_sha': head, 'run_id': str(500 + index), 'attempt': 1})
-    return {'schema_version': 1, 'repository': harness.REPOSITORY, 'base_ref': 'main', 'runs': runs}
+def copies(run, heads):
+    """Synthetic copies of one real run, one per real commit, oldest first."""
+    return [{**run, 'head_sha': head, 'run_id': str(500 + index), 'attempt': 1} for index, head in enumerate(heads)]
+
+
+def seed_history(host, saved, update, pack, heads):
+    """What base pushes saved: a checkpoint `pack` at its own run, then each later push's own results."""
+    checkpoint = COMMITS - AFTER_CHECKPOINT - 1
+    host.artifacts.clear()
+    host.runs.clear()
+    for index, run in enumerate(copies(saved, heads)[checkpoint:], checkpoint):
+        host.add_run(500 + index, run['head_sha'], minute=500 + index)
+        host.attach(500 + index, 'budget-results', zipped({
+            'budget-run.json': json.dumps(run),
+            'history-update.json': json.dumps({**update, 'head_sha': run['head_sha']})}))
+    host.attach(500 + checkpoint, 'budget-history', zipped({'budget-history.json': pack}))
 
 
 class ReportJob(unittest.TestCase):
@@ -71,13 +84,23 @@ class ReportJob(unittest.TestCase):
         repository.write('budgets.yaml', catalog())
         repository.write('.gitignore', 'report-job.json\n')
         heads = [repository.commit(f'base {index}') for index in range(COMMITS)]
-        first = self.job(host, repository, 'push', heads[-1], run_id=400)
-        self.assertEqual(first.exit_code, 0, first.stdout)
-
+        # The checkpoint's own push, over the rolling file an earlier release left at the commit before.
+        checkpoint = COMMITS - AFTER_CHECKPOINT - 1
+        repository.git('checkout', '--quiet', '--detach', heads[checkpoint])
+        plain = self.job(host, repository, 'push', heads[checkpoint], run_id=400)
+        self.assertEqual(plain.exit_code, 0, plain.stdout)
+        saved = plain.saved('budget-run.json')
         host.artifacts.clear()
         host.runs.clear()
-        host.add_run(519, heads[-1], minute=519)
-        host.attach(519, 'budget-results', zipped({'rolling-history.json': json.dumps(seeded(first.saved('budget-run.json'), heads))}))
+        rolling = {'schema_version': 1, 'repository': harness.REPOSITORY, 'base_ref': 'main', 'runs': copies(saved, heads[:checkpoint])}
+        host.add_run(499 + checkpoint, heads[checkpoint - 1], minute=499 + checkpoint)
+        host.attach(499 + checkpoint, 'budget-results', zipped({'rolling-history.json': json.dumps(rolling)}))
+        first = self.job(host, repository, 'push', heads[checkpoint], run_id=500 + checkpoint)
+        self.assertEqual(first.exit_code, 0, first.stdout)
+        pack = host.artifact_files(500 + checkpoint, 'budget-history')['budget-history.json']
+        self.assertEqual(len(json.loads(pack)['runs']), checkpoint + 1)
+        repository.git('checkout', '--quiet', 'main')
+        seed_history(host, saved, plain.saved('history-update.json'), pack, heads)
 
         repository.git('checkout', '--quiet', '-b', 'feature')
         head = repository.commit('change')
@@ -96,7 +119,7 @@ class ReportJob(unittest.TestCase):
         figures = [boundary_record(host, pull_request.saved('report-job.json'))]
 
         # The base push of that pull request, with the merged-run reads and no command to run.
-        host.add_run(601, head, minute=601, event='pull_request')
+        host.add_run(601, head, minute=601, event='pull_request', branch='feature')
         repository.git('checkout', '--quiet', 'main')
         repository.git('merge', '--quiet', '--squash', 'feature')
         merge = repository.commit('squash')
@@ -107,8 +130,12 @@ class ReportJob(unittest.TestCase):
         self.assert_complete_job(host, base, baseline=COMMITS)
         self.assertEqual(host.count(f'/commits/{merge}/pulls'), 1)
         self.assertEqual(host.count(rf'/actions/runs\?per_page=100&head_sha={head}$'), 1)
-        self.assertEqual(host.count(r'/actions/artifacts\?name=budget-results&'), 2, 'the retried rate-limit response')
-        self.assertEqual(host.count('/actions/artifacts/[0-9]+/zip$'), 2, 'the merged run and the history')
+        self.assertEqual(host.count(r'/actions/artifacts\?name=budget-results&'), 3,
+                         'the merged run\'s, with the retried rate-limit response, and the pushes after the checkpoint')
+        self.assertEqual(host.count('/actions/artifacts/[0-9]+/zip$'), 2 + AFTER_CHECKPOINT,
+                         'the merged run, the checkpoint and each push after it')
+        saved = json.loads(host.artifact_files(602, 'budget-history')['budget-history.json'])
+        self.assertEqual(len(saved['runs']), COMMITS + 1, 'the checkpoint this push was due to save')
         self.assertEqual(base.rows()['test-job-10']['current'], 1.0, 'the merged pull request\'s figure')
         figures.append(boundary_record(host, base.saved('report-job.json')))
 
