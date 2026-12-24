@@ -135,7 +135,7 @@ def core_report(job):
 
 def run(harness, inputs=None):
     """The journey, through `harness`, under `inputs`, by default this module's: what each job gave,
-    the commits and the base history."""
+    the commits and, of a release that saved one, the last base push's rolling file."""
     host, repository = harness.Host(), harness.Repository()
     try:
         recorder = Recorder(harness, host, repository, inputs or INPUTS)
@@ -151,7 +151,7 @@ def run(harness, inputs=None):
             host.head = head
             recorder.job(name, 'pull_request', head, event=harness.event_pull_request(1, head, base), base_ref='main')
         return {'commits': recorder.commits, 'jobs': recorder.jobs,
-                'rolling_history': recorder.jobs[BASE_PUSHES - 1]['documents']['rolling-history.json']}
+                'rolling_history': recorder.jobs[BASE_PUSHES - 1]['documents'].get('rolling-history.json')}
     finally:
         host.close()
         repository.close()

@@ -41,7 +41,7 @@ pub enum Command {
 pub enum Mode {
     /// A change request: compare with base history and deliver the standing comment.
     PullRequest,
-    /// A base-branch push: the same result, carried into the rolling history, never posted.
+    /// A base-branch push: the same result, saved for the base history, never posted.
     Base,
     /// A fork or other unprivileged run: summary and artifacts only, no GitHub credential
     /// reaches a budget command.
@@ -61,10 +61,10 @@ pub struct ReportArgs {
     /// Budgets without them still run when runnable; these are also stamped on the telemetry.
     #[arg(long, default_value = "ci-report")]
     pub labels: String,
-    /// Name of the artifact holding the results and the rolling history.
+    /// Name of the artifact holding the results.
     #[arg(long, default_value = "budget-results")]
     pub artifact_name: String,
-    /// Name of the artifact a base push saves the compact history, budget-history.json, in.
+    /// Name of the artifact a base push saves its checkpoint, budget-history.json, in when one is due.
     #[arg(long, default_value = "budget-history")]
     pub history_artifact_name: String,
     /// Run no budget command and fail on no budget: every row is what other jobs of this run
@@ -120,8 +120,9 @@ pub struct ReportArgs {
     /// Directory receiving every result file.
     #[arg(long)]
     pub out: PathBuf,
-    /// A directory outside --out receiving a base push's compact history, budget-history.json,
-    /// for its own artifact. Without one, no compact history is saved.
+    /// A directory outside --out receiving a base push's checkpoint, budget-history.json, for its
+    /// own artifact, when one is due; with --saved-history it always is. Without one, no
+    /// checkpoint is saved.
     #[arg(long)]
     pub history_out: Option<PathBuf>,
     /// The change request to deliver to, in pull-request mode.
@@ -134,7 +135,7 @@ pub struct ReportArgs {
     /// `--run-id` is looked up once; a local run passes `--saved-history` instead.
     #[arg(long)]
     pub workflow: Option<u64>,
-    /// A saved `rolling-history.json` to use instead of reading one from the host.
+    /// A saved `budget-history.json` or `rolling-history.json` to use instead of reading one from the host.
     #[arg(long)]
     pub saved_history: Option<PathBuf>,
     /// When the job started, as Unix seconds; defaults to now.

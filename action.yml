@@ -1,7 +1,7 @@
 name: onebudgetspec budget report
 description: >-
   Settle every budget once, from a saved result or ordinary onebudgetspec check, compare it with
-  the base branch's rolling history and keep one standing report on the pull request.
+  the base branch's history and keep one standing report on the pull request.
 branding:
   icon: bar-chart-2
   color: blue
@@ -21,14 +21,17 @@ inputs:
     required: false
     default: ci-report
   artifact-name:
-    description: Name of the artifact holding the results and the rolling history.
+    description: >-
+      Name of the artifact holding each run's results. A base push's also holds
+      history-update.json, the runs it filled in for missing base commits.
     required: false
     default: budget-results
   history-artifact-name:
     description: >-
-      Name of the artifact each base push saves budget-history.json in: the compact history of
-      up to 200 base commits that every later pull request reads its baseline from. A pull
-      request never saves one.
+      Name of the artifact a base push saves budget-history.json in when a checkpoint is due:
+      once every checkpoints.every base commits (10 by default), or when the base branch has none.
+      Pull requests read their baseline from the newest one and the base pushes after it, and
+      never save one.
     required: false
     default: budget-history
   collect-only:
@@ -127,7 +130,7 @@ runs:
         name: ${{ inputs.artifact-name }}
         path: ${{ steps.report.outputs.out }}
         if-no-files-found: warn
-    - name: Save the base history
+    - name: Save the base checkpoint
       id: history-upload
       if: always() && steps.finish.outputs.history-upload == 'true'
       continue-on-error: true
@@ -141,5 +144,7 @@ runs:
       shell: bash
       env:
         FINAL_UPLOAD: ${{ steps.final-upload.outcome }}
+        HISTORY_UPLOAD: ${{ steps.history-upload.outcome }}
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        HISTORY_ARTIFACT_NAME: ${{ inputs.history-artifact-name }}
       run: bash "$GITHUB_ACTION_PATH/action/run.sh" conclude

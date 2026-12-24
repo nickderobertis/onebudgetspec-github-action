@@ -44,14 +44,14 @@ pub mod file {
     pub const REPORT: &str = "comparison-report.json";
     /// The rendered report.
     pub const MARKDOWN: &str = "report.md";
-    /// The base job's `RollingHistory`; the plugin reads exactly this name.
-    pub const ROLLING: &str = "rolling-history.json";
-    /// The base job's compact history, alone in its own artifact.
+    /// The 20-commit `RollingHistory` earlier releases saved, which is read and never written.
+    pub const ROLLING: &str = onebudgetspec_core::history::ROLLING_FILE;
+    /// The runs a base push filled in of missing base commits, a `HistoryUpdate`.
+    pub const UPDATE: &str = onebudgetspec_core::history::UPDATE_FILE;
+    /// A base push's checkpoint, the compact history, alone in its own artifact.
     pub const PACK: &str = onebudgetspec_core::history::PACK_FILE;
     /// The base history file the plugin read for this run, in the state directory.
     pub const PRIOR: &str = "prior-history.json";
-    /// The saved runs a base push gathered of commits its history was missing.
-    pub const GATHERED: &str = "gathered-runs.json";
     /// The job's own telemetry.
     pub const TELEMETRY: &str = "report-job.json";
     /// The hidden state directory, which an artifact upload leaves out.
@@ -106,41 +106,6 @@ pub struct Destination {
     pub key: String,
 }
 
-/// What `report` left `finish` to do about the base job's rolling file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RollingDecision {
-    /// `report` already saved it or said why not; `finish` only carries a saved one forward.
-    Settled,
-    /// It waits on the own commands, and no prior history was read.
-    PendingFresh,
-    /// It waits on the own commands, and extends the prior history.
-    PendingOnPrior,
-}
-
-impl RollingDecision {
-    /// The continuation's spelling.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Settled => "settled",
-            Self::PendingFresh => "pending-fresh",
-            Self::PendingOnPrior => "pending-on-prior",
-        }
-    }
-
-    /// Back from the saved continuation, refusing anything but a spelling `name` gives.
-    pub fn from_continuation(continuation: &Value) -> Result<Self, Failure> {
-        let saved = &continuation["rolling"];
-        [Self::Settled, Self::PendingFresh, Self::PendingOnPrior]
-            .into_iter()
-            .find(|decision| saved == decision.name())
-            .ok_or_else(|| {
-                Failure::output(format!(
-                    "the saved continuation's rolling decision {saved} is unreadable; re-run the report step"
-                ))
-            })
-    }
-}
-
 /// The per-phase seconds and uploads the telemetry reports.
 #[derive(Debug, Clone, Default)]
 pub struct Phases {
@@ -148,7 +113,7 @@ pub struct Phases {
     pub install: f64,
     /// Running the budget commands.
     pub check: f64,
-    /// Reading the rolling history.
+    /// Reading the base history.
     pub archive: f64,
     /// Comparing and rendering.
     pub render: f64,

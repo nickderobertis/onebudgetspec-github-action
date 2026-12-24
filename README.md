@@ -58,8 +58,8 @@ another's run. The full history lets onevcs prove each saved commit's ancestry f
 | `token` | required | Reads run artifacts and posts the comment. |
 | `budget-files` | `**/budgets.yaml` | Globs, separated by commas or newlines. Directories named `fixture`, `fixtures`, `__fixtures__`, `testdata` or `conformance` are never production budgets. |
 | `labels` | `ci-report` | Declare a budget measurable in this job. A runnable budget without one still runs; a labelled one that cannot run gets a diagnostic. The job's telemetry carries these labels. |
-| `artifact-name` | `budget-results` | The artifact holding the results and the rolling history. |
-| `history-artifact-name` | `budget-history` | The artifact each base push saves `budget-history.json` in, the compact history pull requests read their baseline from. A pull request never saves one. |
+| `artifact-name` | `budget-results` | The artifact holding each run's results. A base push's also holds `history-update.json`, the runs it filled in for missing base commits. |
+| `history-artifact-name` | `budget-history` | The artifact a base push saves `budget-history.json` in when a [checkpoint](#base-history) is due. Pull requests read their baseline from the newest one and the base pushes after it, and never save one. |
 | `collect-only` | `false` | `true` runs no budget command and fails on no budget: each row is what this run's other jobs saved and uploaded under `saved-results-artifacts`, or on a base push the merged pull request's figures. A budget nobody measured is named, with its reason, and no result is saved for it. |
 | `enforcement-exclude-labels` | empty | Budgets carrying one of these are report-only: they run once and keep their verdict and flags, and never fail the job. One whose measurement fails has no verdict: its row is unavailable, with the failure's message as the reason. |
 | `saved-results-artifacts` | empty | An artifact name pattern in this run, such as `budget-check-results-*`. On a pull request every match is downloaded and its `*.json` files, each a `CheckReport` from `onebudgetspec check --save-results`, settle the rows they hold. Empty leaves today's behaviour. |
@@ -148,7 +148,7 @@ them. A history read that loses entries or refuses runs gives one line per disti
 pull request's earlier heads follow, folded, then the hidden history that carries them to the next head.
 
 A row is flagged by onebudgetspec's shared definition of a change, the one `onebudgetspec history change` and every
-history screen use: an adverse result outside its budget's expected range, judged against the whole compact history.
+history screen use: an adverse result outside its budget's expected range, judged against the whole base history.
 Each flagged row states that range and how many commits it came from, such as
 `expected 6.59 to 7.41 requests, from 6 commits`. A limit the pull request loosened enough to accept its own result
 leaves that row unflagged and shows the old and the new limit; a result still over the new limit stays flagged. The
@@ -158,8 +158,7 @@ it has one.
 
 What counts as a change is resolved by onebudgetspec's own configuration layers, from the checkout's project file and
 the step's environment; the action adds no setting of its own. `budget-run.json` and `budget-history.json` carry the
-values the project file states, so every other surface judges the repository the same way; `rolling-history.json`
-never does. The job log names the values in force and the layer of each, and the comment gains one line doing so
+values the project file states, so every other surface judges the repository the same way. The job log names the values in force and the layer of each, and the comment gains one line doing so
 only when one is not the default.
 
 ### The job log
@@ -168,7 +167,8 @@ The last step, `Conclude with the ordinary budget verdict`, opens its log with t
 check failed or passed, each enforced budget failing it with its value against its limit, how many are within their limits,
 then, under a heading saying none of them fails the check, report-only failures, flags with the expected range each
 was judged against, budgets not measured and baseline notes, and last the run and its diagnostics. The settings it was
-judged by follow, and what the compact history left out for size. For example:
+judged by follow. A base push's diagnostics say whether it saved a checkpoint and, if not, how many more base commits until
+one is due or why its history read gave none; what a checkpoint left out for size comes last. For example:
 
 ```text
 Budget check failed: 1 of 3 enforced budgets fails it.
@@ -196,30 +196,60 @@ outside the uploaded results, so no artifact changes.
 ### What each run saves
 
 The artifact holds `budget-run.json`, `comparison-input.json`, `comparison-report.json`, `report.md` and `report-job.json`,
-whose request and timing breakdown covers the job. A base push that measured at least one budget adds
-`rolling-history.json`, for tools at earlier releases, and saves `budget-history.json` in an artifact of its own,
-`<history-artifact-name>`; the job's own telemetry budget counts, though it joins only the final upload. A result's samples,
-measured time and link pass through to `budget-run.json` and `budget-history.json` unchanged. Artifacts expire under the
-repository's retention setting, and an expired baseline reads as unavailable with that reason.
+whose request and timing breakdown covers the job. A base push adds `history-update.json`: the runs it filled in for
+base commits that saved none, usually an empty list. A base push that a checkpoint is due at also saves
+`budget-history.json`, in an artifact of its own, `<history-artifact-name>`; every other push uploads no such artifact. A
+result's samples, measured time and link pass through to `budget-run.json` and `budget-history.json` unchanged. No run
+saves `rolling-history.json` any more; one an earlier release saved is still read. Artifacts expire under the repository's
+retention setting, and an expired baseline reads as unavailable with that reason.
 
 ### Base history
 
-`budget-history.json` is onebudgetspec's compact history: up to 200 base commits, each with its subject, author, time and
-page, and every budget's limits, built by onebudgetspec's own `history::pack_append` from the newest compact file the base
-has, or from its `rolling-history.json` when there is none. Each base push reads that file through
-`onebudgetspec-plugin-onevcs history`, which a pull request reads its baseline from too, in one listing and one download.
-Where the file would pass the 64 MB a reader reads, onebudgetspec leaves the oldest detail out, and the job log prints the
-sentence for each kind it left out and how many. `rolling-history.json` is still written, the newest 20 commits, except
-where it too would pass 64 MB, which a diagnostic then says.
+The base history is up to 200 base commits, each with its subject, author, time and page, and every budget's limits. It is
+saved as checkpoints, `budget-history.json`, in onebudgetspec's compact form. `onebudgetspec-plugin-onevcs history`
+reads the newest checkpoint and folds in the results of each base push after it, so a baseline is the same however long ago
+the checkpoint was saved. A reader needs that plugin at 0.4.0 or later.
 
-Two base pushes that overlap, or a run the next push cancelled, leave a commit out, and a repository's first compact file
-starts from at most 20 commits. So while base commits are missing or fewer than 200 are held, a base push spends at most
-10 extra GitHub API requests filling in: first the newest missing commits, each from the base's own saved result or else
-its merged pull request's figures, found and proved as above; then older saved rolling files, as far back as they reach.
-With nothing missing it sends no extra request. A commit whose result never existed or has expired stays a gap and fails
-nothing, and a fork's result never fills one. A push that measured nothing, or whose ordinary check could not run, saves
-neither file and says so, and the next push reads the one before it. Below five samples a row has no baseline mean, and
-its comment row reads `baseline <n>/5`.
+A base push saves a checkpoint when the base has none, when `checkpoints.every` base commits follow the newest one, or when
+it re-runs the push that saved the newest one, which its figures then replace. Its own commit counts, and so does one whose
+run was cancelled or saved nothing. A push that measured nothing, or whose ordinary check could not run, saves none, and the
+next push does.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `checkpoints.every` | `10` | Base commits from one checkpoint to the next. `1` saves one on every base push. |
+| `checkpoints.fold_limit` | `20` | The most base pushes after the newest checkpoint a pull request reads, one download each. Never below `every`. |
+
+Set either in the checkout's `onebudgetspec.yaml`, or in the environment of the workflow, job or step, which wins:
+
+```yaml
+# onebudgetspec.yaml
+checkpoints:
+  every: 5
+  fold_limit: 15
+```
+
+```yaml
+# the workflow
+env:
+  ONEBUDGETSPEC_CHECKPOINTS__EVERY: "5"
+  ONEBUDGETSPEC_CHECKPOINTS__FOLD_LIMIT: "15"
+```
+
+A baseline is whole or absent. With the saved results of more than `fold_limit` base pushes after the newest checkpoint, a pull
+request has no baseline, and its comment and job log say how many base commits follow it and that the next base push writes one. A base push reads
+past the limit. When a listing is incomplete or a download fails, a pull request says its baseline is unavailable, and a base
+push saves its own results but no checkpoint, says why, and leaves it to the next push. Where a checkpoint would pass the
+64 MB a reader reads, onebudgetspec leaves the oldest detail out, and the job log prints the sentence for each kind it left
+out and how many.
+
+Two base pushes that overlap, or a run the next push cancelled, leave a commit out, and a repository's first checkpoint
+starts from at most the 20 commits an earlier release's `rolling-history.json` held. So while base commits are missing or
+fewer than 200 are held, a base push spends at most 10 extra GitHub API requests filling in: first the newest missing
+commits, each from the base's own saved result or else its merged pull request's figures, found and proved as above; then
+older saved rolling files, as far back as they reach. With nothing missing it sends no extra request. A commit whose result
+never existed or has expired stays a gap and fails nothing, and a fork's result never fills one. Below five samples a row
+has no baseline mean, and its comment row reads `baseline <n>/5`.
 
 ### Requests
 
@@ -252,12 +282,13 @@ The same report needs no Actions variable. Everything arrives as a flag; the inp
 
 ```sh
 onebudgetspec-github-action report --repo OWNER/NAME --base-ref main --mode base \
-  --saved-history rolling-history.json --out report
+  --saved-history budget-history.json --out report --history-out history
 ```
 
 It needs `onebudgetspec` (`pip install onebudgetspec-cli`) on `PATH`, and to read history or post also
 `onebudgetspec-plugin-onevcs` and `gh`, authenticated by `GH_TOKEN`, which onevcs drives. Run it in a checkout.
-`--history-out DIR`, outside `--out`, receives a base push's `budget-history.json`; without it none is written.
+`--history-out DIR`, outside `--out`, receives a base push's `budget-history.json` when a
+checkpoint is due; without it none is written.
 
 `--job-log DIR`, on `report` and `finish`, is what the action passes for its job log: a directory outside `--out`
 that receives the verdict the conclude step prints, as described under [The job log](#the-job-log), and folds the
