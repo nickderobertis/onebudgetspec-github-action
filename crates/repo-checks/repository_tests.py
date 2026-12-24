@@ -36,6 +36,12 @@ def mapping(block):
     return found
 
 
+def action_inputs(text):
+    """Each input an action.yml declares, with everything about it but its description."""
+    return {name: {key: value for key, value in mapping(declared).items() if key != 'description'}
+            for name, declared in mapping(mapping(text)['inputs']).items()}
+
+
 def expand(text, contexts):
     """Evaluate ${{ }} as GitHub does for context paths joined by ||; any other expression raises."""
     def evaluate(expression):
@@ -111,6 +117,15 @@ class Repository(unittest.TestCase):
         self.assertEqual(json.loads((ROOT / 'package.json').read_text())['devDependencies']['@onebudgetspec/cli'], pins['CORE_CLI_VERSION'])
         workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text())
         self.assertEqual(workspace['workspace']['dependencies']['onebudgetspec-core'], '=' + pins['CORE_CLI_VERSION'])
+
+    def test_action_inputs_are_those_of_v0_5_0(self):
+        released = action_inputs((ROOT / 'crates/repo-checks/fixtures/v0.5.0/action.yml').read_text())
+        text = (ROOT / 'action.yml').read_text()
+        self.assertEqual(action_inputs(text), released, 'a workflow written for v0.5.0 must keep working: change only descriptions')
+        for old, new in (('  artifact-name:', '  results-name:'), ('default: budget-history', 'default: history'),
+                         ('required: true', 'required: false')):
+            self.assertEqual(text.count(old), 1, old)
+            self.assertNotEqual(action_inputs(text.replace(old, new)), released, f'planted {new!r}')
 
     def test_configuration_restatements(self):
         workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text())
