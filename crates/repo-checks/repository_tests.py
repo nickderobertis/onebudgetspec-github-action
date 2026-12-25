@@ -1085,7 +1085,7 @@ class BudgetResults(unittest.TestCase):
             f'{COLLECTOR_PUSH_WORKFLOW} must run on every push to main':
                 [(COLLECTOR_PUSH_WORKFLOW, 'on:\n  push:\n    branches: [main]\n', 'on:\n  workflow_dispatch:\n')],
             f'{COLLECTOR_PUSH_WORKFLOW} job budget-results must use the released action once, at a release tag':
-                [(COLLECTOR_PUSH_WORKFLOW, 'onebudgetspec-github-action@v0.5.0', 'onebudgetspec-github-action@main')],
+                [(COLLECTOR_PUSH_WORKFLOW, 'onebudgetspec-github-action@v1', 'onebudgetspec-github-action@main')],
         }
         self.assertEqual(budget_wiring(self.copy(), BUDGET_RESULTS), [], 'the control: the copy is wired')
         for expected, plants in cases.items():
