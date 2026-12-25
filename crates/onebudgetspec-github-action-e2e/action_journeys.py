@@ -1349,6 +1349,7 @@ class Measured(Journey):
             (zipped({'report.md': 'no results here'}), 'no budget-run.json'),
             (zipped({'budget-run.json': 'not json'}), 'budget-run.json is not a readable saved run'),
             (zipped({'budget-run.json': json.dumps({'results': []})}), 'budget-run.json is not a readable saved run'),
+            (zipped({'budget-run.json': json.dumps({**run, 'head_sha': merge})}), f'measured {merge}, not pull request #1\'s last head'),
         ]:
             self.host.attach(run_id, 'budget-results', archive)
             job = self.base(merge)
@@ -2191,6 +2192,8 @@ class DirectTool(Journey):
                 (json.dumps({'schema_version': 2}), 'schema_version'),
                 (json.dumps({'schema_version': 1, 'labels': ['other'], 'metrics': {}}), 'not labelled ci-report'),
                 (json.dumps({'schema_version': 1, 'labels': ['ci-report'], 'metrics': {}}), 'no finite metric'),
+                (json.dumps({'schema_version': 1, 'labels': ['ci-report'], 'metrics': {
+                    'report-github-api-requests-per-run': {'unavailable': 'gh gave no record'}}}), 'is unavailable: gh gave no record'),
             ]:
                 path.write_text(document)
                 answer = harness.bounded_run(read, capture_output=True, text=True, check=False, env=clean_environment())
@@ -2320,6 +2323,9 @@ class Degraded(Journey):
             # No way to name the workflow, and no base branch at all.
             unnamed = self.direct(directory, '--base-ref', 'main', '--run-id', 'local', '--out', out)
             self.assertIn('names the workflow', unnamed.stdout)
+            unrecorded = self.direct(directory, '--base-ref', 'main', '--run-id', '99', '--out', out, environment={
+                'GH_TOKEN': 'real-token', **harness.real_gh_environment(self.host.url, out)})
+            self.assertIn(f'the host records no run 99 at {head}', unrecorded.stdout)
             read_only = self.direct(directory, '--read-only-reason', 'because', '--out', out)
             self.assertIn('this run names no base branch', read_only.stdout)
             self.assertIn('read-only run, no comment posted: because', read_only.stdout)
@@ -2344,6 +2350,25 @@ class Degraded(Journey):
             answer = self.direct(tools, '--out', str(rolling))
             self.assertEqual(answer.returncode, 1)
             self.assertIn('cannot reset', answer.stderr)
+            # State an earlier run left that cannot be cleared would pass its answers and requests off as this run's.
+            for name, blocks in (('rolling', Path.touch), ('rest.jsonl', Path.mkdir)):
+                stale = Path(directory) / f'stale-{name}'
+                (stale / '.state').mkdir(parents=True)
+                blocks(stale / '.state' / name)
+                answer = self.direct(tools, '--out', str(stale))
+                self.assertEqual(answer.returncode, 1)
+                self.assertRegex(answer.stderr, f'cannot reset .*{name}.*choose a writable --out')
+            job_log = Path(directory) / 'job-log'
+            (job_log / 'verdict.txt').mkdir(parents=True)
+            for log, reason in ((blocked / 'log', 'cannot create .*choose a writable --job-log'),
+                                (job_log, 'cannot reset .*verdict.txt.*choose a writable --job-log')):
+                answer = self.direct(tools, '--out', str(Path(directory) / 'logged'), '--job-log', str(log))
+                self.assertEqual(answer.returncode, 1, answer.stderr)
+                self.assertRegex(answer.stderr, reason)
+            telemetry = Path(directory) / 'telemetry'
+            (telemetry / 'report-job.json').mkdir(parents=True)
+            answer = self.direct(tools, '--out', str(telemetry))
+            self.assertIn('choose a writable file', answer.stderr)
             markdown = Path(directory) / 'markdown'
             (markdown / 'report.md').mkdir(parents=True)
             answer = self.direct(tools, '--out', str(markdown))
@@ -2403,6 +2428,33 @@ class Degraded(Journey):
                                              cwd=self.repository.path, capture_output=True, text=True, check=False, env=clean_environment())
                 self.assertEqual(finish.returncode, 1, finish.stderr)
                 self.assertIn('history decision', finish.stderr)
+
+    def test_a_finish_that_lost_what_the_report_read_saves_the_results_and_no_history(self):
+        self.repository.write('budgets.yaml', budgets_yaml([('steady', reported(5), {})]))
+
+        def runs_out_of_disk(answers):
+            answers.write_bytes(answers.read_bytes()[:-1])
+
+        def loses_the_directory(answers):
+            shutil.rmtree(answers.parent)
+            answers.parent.write_text('')
+        for damage, reason in ((runs_out_of_disk, 'is not JSON'), (loses_the_directory, 'choose a writable --out')):
+            with self.subTest(reason), tempfile.TemporaryDirectory() as directory:
+                tools, _ = self.tools()
+                host = {'GH_TOKEN': 'real-token', **harness.real_gh_environment(self.host.url, directory)}
+                out, history = Path(directory) / 'out', Path(directory) / 'history'
+                phased = self.direct(tools, '--base-ref', 'main', '--mode', 'base', '--out', str(out), '--history-out',
+                                     str(history), '--phased', environment=host)
+                self.assertEqual(phased.returncode, 0, phased.stderr)
+                # llmlint: ignore[tests_mirror_real_usage] no command damages what the report step kept, so only the journey can stand in for the disk that did; the report before it and the finish after it stay real.
+                damage(out / '.state/rolling/answers.json')
+                finish = harness.bounded_run(
+                    [str(tools / 'onebudgetspec-github-action'), 'finish', '--out', str(out), '--main-upload', 'success'],
+                    cwd=self.repository.path, capture_output=True, text=True, check=False, env={**clean_environment(), **host})
+                self.assertEqual(finish.returncode, 0, finish.stderr)
+                self.assertIn('history-upload=false', finish.stdout)
+                self.assertRegex((out / 'report.md').read_text(), f'no checkpoint saved: .*{reason}')
+                self.assertEqual(list(history.iterdir()), [])
 
     def test_an_action_step_that_cannot_write_is_diagnostic_not_a_failed_job(self):
         self.repository.write('budgets.yaml', budgets_yaml([('steady', reported(500), {})]))

@@ -666,6 +666,29 @@ class Rolling(unittest.TestCase):
         host.refuse.append({'path': rf'/artifacts/{self.entry(host, 8)["id"]}/zip', 'status': 502, 'times': 99})
         self.assert_carried_on(host, line, 9, self.fives, self.FIVE)
 
+    def test_a_due_push_whose_checkpoint_does_not_read_makes_up_for_it_from_the_results(self):
+        host, line = self.at(self.fives, 9)
+        whole = self.fives.left[5].artifacts[fixture.ROLLING]
+        host.archives[str(self.entry(host, 5)['id'])] = zipped({**whole, fixture.PACK: whole[fixture.PACK][:-40]})
+        tenth = self.assert_carried_on(host, line, 10, self.fives, self.FIVE)
+        self.assertIsNotNone(tenth.pack, tenth.log())
+        self.assertIn(f'the newest checkpoint was not read: commit {self.sha(5)}\'s budget-history-rolling: '
+                      'budget-history.json does not read', tenth.markdown)
+
+    def test_a_shallow_checkout_rolls_forward_only_from_a_checkpoint_it_holds(self):
+        # Base commit 9's checkout goes back to the checkpoint at 5, or stops at 8.
+        for depth, held in ((5, True), (2, False)):
+            with self.subTest(depth=depth):
+                host, line = self.at(self.fives, 8)
+                line.make_shallow(9, depth)
+                ninth, _ = self.push(host, line, 9, self.FIVE)
+                if held:
+                    self.assertEqual(self.rolled(ninth), self.expected(range(6, 10)))
+                    self.assertEqual(self.read(*self.at(self.fives, 9), 9), self.read(host, self.line, 9))
+                else:
+                    self.assertEqual(set(ninth.artifacts), {fixture.RESULTS})
+                    self.assertIn('no checkpoint saved: the base history was not read', ninth.log())
+
     def test_after_a_force_push_the_next_checkpoint_holds_only_the_branchs_commits(self):
         host, line = self.at(self.fives, 10)
         abandoned = set(line.commits[8:])
@@ -714,6 +737,42 @@ class Compact(History):
         [row] = listed['rows']
         self.assertEqual(row['id'], 'steady')
         self.assertEqual(row['current'], 10.0)
+
+    def test_an_older_file_that_does_not_read_is_said_and_the_ones_behind_it_are_still_taken_in(self):
+        old = self.rolling_only(40, per_file=10)
+        [damaged] = self.host.artifacts['229']
+        self.host.archives[str(damaged['id'])] = zipped({'rolling-history.json': '{"schema_version": 1, "runs": ['})
+        job = self.push()
+        self.assertEqual(harness.held(self.pack(job)), [*old[:20], *old[30:], job.sha])
+        self.assertIn('an older rolling-history.json not taken in: its budget-results artifact: '
+                      'rolling-history.json is not readable', job.markdown())
+
+    def test_more_silent_commits_than_one_push_may_ask_about_wait_for_a_later_push(self):
+        self.figures(steady=10)
+        first = self.push('first')
+        for index in range(12):
+            self.repository.commit(f'its job saved nothing {index}')
+        later = self.push('later')
+        self.assertLessEqual(self.extra_requests(later), 10)
+        details = section(later.markdown(), 'details')
+        asked, left = (int(re.search(rf'(\d+) {words}', details)[1])
+                       for words in ('missing base commit\\(s\\) stay gaps: merged_change found no pull request',
+                                     'more missing base commit\\(s\\) wait for a later push'))
+        self.assertEqual(asked + left, 12)
+        self.assertGreater(left, 0)
+        self.assertEqual(harness.held(self.pack(later)), [first.sha, later.sha])
+
+    def test_saved_results_that_measured_another_commit_never_fill_a_gap(self):
+        self.figures(steady=10)
+        first, mislabelled = self.push('first'), self.push('mislabelled')
+        run = json.loads(self.host.artifact_files(mislabelled.run_id)['budget-run.json'])
+        self.host.artifacts[str(mislabelled.run_id)] = []
+        self.host.attach(mislabelled.run_id, 'budget-results',
+                         zipped({'budget-run.json': json.dumps({**run, 'head_sha': first.sha})}))
+        later = self.push('later')
+        self.assertIn(f'1 missing base commit(s) stay gaps: run {mislabelled.run_id}\'s budget-results artifact measured '
+                      f'{first.sha} on main, not its commit on main', later.markdown())
+        self.assertEqual(harness.held(self.pack(later)), [first.sha, later.sha])
 
     def test_a_pull_request_saves_no_compact_file_and_reads_its_baseline_from_one(self):
         self.figures(steady=10)
@@ -1338,12 +1397,12 @@ class Scale(History):
 class Direct(History):
     """The direct tool takes the same new flags, and refuses what cannot work."""
 
-    def report(self, tools, *arguments, mode='base'):
+    def report(self, tools, *arguments, mode='base', saved='none'):
         """The installed driver's `report` for a base push, or another `mode`, reading the saved
-        history `none`."""
+        history `saved`, by default one that is not there."""
         return harness.bounded_run(
             [str(tools / 'onebudgetspec-github-action'), 'report', '--repo', harness.REPOSITORY, '--base-ref', 'main',
-             '--mode', mode, '--saved-history', str(self.home / 'none'), *arguments],
+             '--mode', mode, '--saved-history', str(self.home / saved), *arguments],
             cwd=self.repository.path, capture_output=True, text=True,
             env={**action_journeys.clean_environment(), 'JOURNEY_COUNTS': str(self.counts),
                  'PATH': f'{tools}:{os.environ["PATH"]}'})
@@ -1358,6 +1417,14 @@ class Direct(History):
         pack = json.loads((history / PACK).read_text())
         self.assertEqual(harness.held(pack), [self.repository.git('rev-parse', 'HEAD')])
         self.assertNotIn(PACK, os.listdir(self.home / 'out'))
+        # The file one run saved is the history the next continues from.
+        earlier, local = self.repository.git('rev-parse', 'HEAD'), self.home / 'local.json'
+        local.write_bytes((history / PACK).read_bytes())
+        self.repository.commit('another local commit')
+        continued = self.report(tools, '--out', str(self.home / 'out'), '--history-out', str(history), saved=local.name)
+        self.assertEqual(continued.returncode, 0, continued.stderr)
+        self.assertEqual(harness.held(json.loads((history / PACK).read_text())),
+                         [earlier, self.repository.git('rev-parse', 'HEAD')])
         # Without --history-out a base run saves no compact file, and an earlier one is never left.
         bare = self.report(tools, '--out', str(self.home / 'bare'))
         self.assertEqual(bare.returncode, 0, bare.stderr)
@@ -1380,7 +1447,7 @@ class Direct(History):
             answer = self.report(tools, '--out', str(self.home / 'o2'), *arguments)
             self.assertEqual(answer.returncode, 2, arguments)
             self.assertIn(said, answer.stderr)
-        self.assertEqual(self.executed(), ['steady'] * 4, 'only the runs that were not refused measured')
+        self.assertEqual(self.executed(), ['steady'] * 5, 'only the runs that were not refused measured')
 
     def test_settings_onebudgetspec_refuses_are_the_ordinary_refusal(self):
         # As onebudgetspec's own commands refuse them: nothing is measured or judged, and exit 2.

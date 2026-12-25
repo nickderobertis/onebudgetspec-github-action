@@ -142,6 +142,17 @@ class Line(Branch):
         self.commits = self.commits[:number] + [self.commit(f'replaced {number + index}', self.figures(number + index))
                                                 for index in range(1, pushed + 1)]
 
+    def make_shallow(self, number, depth):
+        """The repository as a checkout of base commit `number` fetches it with `fetch-depth: depth`."""
+        path = self.repository.path
+        self.repository.git('checkout', '--quiet', '-B', 'main', self.commits[number - 1])
+        self.repository.git('clone', '--quiet', '--bare', '--depth', str(depth), '--branch', 'main', f'file://{path}',
+                            str(path / 'shallow.git'))
+        shutil.rmtree(path / '.git')
+        (path / 'shallow.git').rename(path / '.git')
+        self.repository.git('config', 'core.bare', 'false')
+        self.repository.git('reset', '--quiet', '--hard')
+
     def push(self, host, number, environment=None, run_id=None):
         """The job of base commit `number`, or for `SILENT` only the run that left nothing."""
         sha, run_id = self.commits[number - 1], run_id or FIRST_RUN + number
