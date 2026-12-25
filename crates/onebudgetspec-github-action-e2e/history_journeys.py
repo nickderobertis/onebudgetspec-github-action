@@ -229,6 +229,7 @@ class Checkpoints(unittest.TestCase):
             for spacing, played in (('default', self.defaults), (11, self.spaced), (1, self.each)):
                 with self.subTest(pull=name, every=spacing):
                     self.assertEqual(fixture.judged(played.left[name]), released)
+                    self.assertEqual(set(played.left[name].artifacts), {fixture.RESULTS}, 'it saves no history')
         # The cancelled commit is in the baseline, with the merged pull request's run and figures.
         [filled] = [run for run in self.reference['pulls']['on-the-last']['baseline']
                     if run['head_sha'] == self.sha(fixture.CANCELLED)]
