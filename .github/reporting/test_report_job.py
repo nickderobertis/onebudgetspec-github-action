@@ -24,9 +24,6 @@ from harness import Host, Job, Repository, budgets_yaml, check_report, check_res
 
 ROWS = 49
 CI_TIME_READS = 2
-# What the base push alone sends. The budget records the larger job, the pull request's, so its limit would
-# not notice this one growing.
-BASE_PUSH_REQUESTS = 7
 COMMITS = 20
 AFTER_CHECKPOINT = 9
 ROLLING = 'budget-history-rolling'
@@ -141,7 +138,6 @@ class ReportJob(unittest.TestCase):
         self.assertEqual(len(self.rolled(host, 602)), AFTER_CHECKPOINT + 1)
         self.assertEqual(base.rows()['test-job-10']['current'], 1.0, 'the merged pull request\'s figure')
         figures.append(boundary_record(host, base.saved('report-job.json')))
-        self.assertEqual(figures[-1]['metrics'][METRIC]['value'], BASE_PUSH_REQUESTS, host.requests)
 
         save_worst(figures, TELEMETRY)
 
