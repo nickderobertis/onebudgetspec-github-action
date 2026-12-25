@@ -1,10 +1,10 @@
 """Record one complete report job's traffic, for `action-report-github-api-requests-per-run`.
 
-The workload: 49 budget rows, a retried rate-limit response and a base history of 20 commits as far from
-its checkpoint as the default settings let it get, 9 base pushes after one of 11 commits, through
-action.yml's real steps with only external services doubled: a pull request whose test job's saved
-results settle the rows, with the 2 CI-time reads its commands make, and a base push of that pull
-request, with the merged-run reads. The other two lookups a base push can make cost fewer requests.
+The workload: 49 budget rows, a retried rate-limit response and a base history of 20 commits, 9 base
+pushes after a checkpoint of 11, through action.yml's real steps with only external services doubled: a
+pull request whose test job's saved results settle the rows, with the 2 CI-time reads its commands make,
+and the base push of that pull request, which rolls the previous push's update forward, with the
+merged-run reads. The other two lookups a base push can make cost fewer requests.
 The figure saved is what the doubled GitHub API received over the whole job, from every client,
 final persistence included. The job's own count plus what reached the API by another client must
 equal it. File transfers are recorded beside it.
@@ -25,8 +25,8 @@ from harness import Host, Job, Repository, budgets_yaml, check_report, check_res
 ROWS = 49
 CI_TIME_READS = 2
 COMMITS = 20
-# The most base pushes a read folds in by default: the next one saves a checkpoint.
 AFTER_CHECKPOINT = 9
+ROLLING = 'budget-history-rolling'
 METRIC = 'report-github-api-requests-per-run'
 TRANSFER_SERVICES = ('artifact-service', 'blob-storage', 'object-storage', 'release-host', 'package-index')
 TELEMETRY = HERE / '.telemetry' / 'report-job.json'
@@ -62,17 +62,13 @@ def copies(run, heads):
     return [{**run, 'head_sha': head, 'run_id': str(500 + index), 'attempt': 1} for index, head in enumerate(heads)]
 
 
-def seed_history(host, saved, update, pack, heads):
-    """What base pushes saved: a checkpoint `pack` at its own run, then each later push's own results."""
-    checkpoint = COMMITS - AFTER_CHECKPOINT - 1
-    host.artifacts.clear()
-    host.runs.clear()
-    for index, run in enumerate(copies(saved, heads)[checkpoint:], checkpoint):
+def attach_results(host, saved, update, heads, first):
+    """The results alone of base pushes `first` on, as they stand where no rolling entry carries them."""
+    for index, run in enumerate(copies(saved, heads)[first:], first):
         host.add_run(500 + index, run['head_sha'], minute=500 + index)
         host.attach(500 + index, 'budget-results', zipped({
             'budget-run.json': json.dumps(run),
             'history-update.json': json.dumps({**update, 'head_sha': run['head_sha']})}))
-    host.attach(500 + checkpoint, 'budget-history', zipped({'budget-history.json': pack}))
 
 
 class ReportJob(unittest.TestCase):
@@ -97,10 +93,14 @@ class ReportJob(unittest.TestCase):
         host.attach(499 + checkpoint, 'budget-results', zipped({'rolling-history.json': json.dumps(rolling)}))
         first = self.job(host, repository, 'push', heads[checkpoint], run_id=500 + checkpoint)
         self.assertEqual(first.exit_code, 0, first.stdout)
-        pack = host.artifact_files(500 + checkpoint, 'budget-history')['budget-history.json']
+        pack = host.artifact_files(500 + checkpoint, ROLLING)['budget-history.json']
         self.assertEqual(len(json.loads(pack)['runs']), checkpoint + 1)
+        # The pushes after it, the newest of them run here: its update takes the others in.
         repository.git('checkout', '--quiet', 'main')
-        seed_history(host, saved, plain.saved('history-update.json'), pack, heads)
+        attach_results(host, saved, plain.saved('history-update.json'), heads[:-1], checkpoint + 1)
+        previous = self.job(host, repository, 'push', heads[-1], run_id=499 + COMMITS)
+        self.assertEqual(previous.exit_code, 0, previous.stdout)
+        self.assertEqual([commit['push']['saved'] for commit in self.rolled(host, 499 + COMMITS)], ['run'] * AFTER_CHECKPOINT)
 
         repository.git('checkout', '--quiet', '-b', 'feature')
         head = repository.commit('change')
@@ -127,19 +127,24 @@ class ReportJob(unittest.TestCase):
         host.clear_requests()
         host.refuse.append({'path': r'artifacts\?', 'status': 429, 'times': 1, 'retry_after': 1})
         base = self.job(host, repository, 'push', merge, run_id=602)
-        self.assert_complete_job(host, base, baseline=COMMITS)
+        self.assert_complete_job(host, base, baseline=AFTER_CHECKPOINT)
         self.assertEqual(host.count(f'/commits/{merge}/pulls'), 1)
         self.assertEqual(host.count(rf'/actions/runs\?per_page=100&head_sha={head}$'), 1)
-        self.assertEqual(host.count(r'/actions/artifacts\?name=budget-results&'), 3,
-                         'the merged run\'s, with the retried rate-limit response, and the pushes after the checkpoint')
-        self.assertEqual(host.count('/actions/artifacts/[0-9]+/zip$'), 2 + AFTER_CHECKPOINT,
-                         'the merged run, the checkpoint and each push after it')
-        saved = json.loads(host.artifact_files(602, 'budget-history')['budget-history.json'])
-        self.assertEqual(len(saved['runs']), COMMITS + 1, 'the checkpoint this push was due to save')
+        self.assertEqual(host.count(r'/actions/artifacts\?name=budget-results&'), 2,
+                         'the one listing, for the merged run and for results no rolling entry carries, and its retry')
+        self.assertEqual(host.count(rf'/actions/artifacts\?name={ROLLING}&'), 1)
+        self.assertEqual(host.count('/actions/artifacts/[0-9]+/zip$'), 2, 'the merged run and the previous push\'s update')
+        self.assertNotIn('budget-history.json', host.artifact_files(602, ROLLING), 'no checkpoint is due')
+        self.assertEqual(len(self.rolled(host, 602)), AFTER_CHECKPOINT + 1)
         self.assertEqual(base.rows()['test-job-10']['current'], 1.0, 'the merged pull request\'s figure')
         figures.append(boundary_record(host, base.saved('report-job.json')))
 
         save_worst(figures, TELEMETRY)
+
+    @staticmethod
+    def rolled(host, run_id):
+        """The base commits since the checkpoint, as the update one push saved lists them."""
+        return json.loads(host.artifact_files(run_id, ROLLING)['history-update.json'])['rolled']['commits']
 
     def assert_complete_job(self, host, job, baseline):
         self.assertEqual(job.exit_code, 0, job.stdout)

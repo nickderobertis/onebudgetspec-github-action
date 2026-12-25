@@ -1,4 +1,4 @@
-# Publish what a GitHub Release names, payload first and crate last. release-plz cuts that release
+# Publish what a GitHub Release names, payload first, then the v1 tag, and crate last. release-plz cuts that release
 # with a PAT, which is what lets it fire this workflow; the release pull request already swept this
 # commit, so nothing is re-gated here. Consumers wait on the crate, so it must come last.
 # Started by hand for a tag, it republishes a release that already exists: a re-run reads the
@@ -80,8 +80,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/publish-payload.sh "$TAG" dist
 
-  crate:
+  # Repositories reference the action at v1, so it moves only to a release they can install. Before
+  # the crate, which consumers wait on.
+  major-tag:
     needs: [payload]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-major-tag
+      cancel-in-progress: false
+    steps:
+      # The workflow's own commit, not the tag's: a release older than this script is republished
+      # by hand from main.
+      - uses: actions/checkout@v5
+      - name: Move v1 to this release
+        run: bash scripts/move-major-tag.sh "$TAG"
+
+  crate:
+    needs: [payload, major-tag]
     runs-on: ubuntu-latest
     permissions:
       contents: read

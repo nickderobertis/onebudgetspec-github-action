@@ -36,10 +36,12 @@ def mapping(block):
     return found
 
 
-def action_inputs(text):
-    """Each input an action.yml declares, with everything about it but its description."""
-    return {name: {key: value for key, value in mapping(declared).items() if key != 'description'}
-            for name, declared in mapping(mapping(text)['inputs']).items()}
+def action_interface(text):
+    """Each input and output an action.yml declares, with everything about it but its description."""
+    declared = mapping(text)
+    return {kind: {name: {key: value for key, value in mapping(stated).items() if key != 'description'}
+                   for name, stated in mapping(declared.get(kind, '')).items()}
+            for kind in ('inputs', 'outputs')}
 
 
 def expand(text, contexts):
@@ -94,7 +96,7 @@ class Repository(unittest.TestCase):
         release = (ROOT / '.github/workflows/release.yml').read_text()
         self.assertRegex(release, r'release:\s+types: \[published\]')
         self.assertLess(release.index('  payload:'), release.index('  crate:'))
-        self.assertRegex(release, r'crate:\s+needs: \[payload\]')
+        self.assertRegex(release, r'crate:\s+needs: \[payload, major-tag\]')
         self.assertRegex(release, r'payload:\s+needs: \[archives\]')
         self.assertIn('scripts/publish-crate.sh "$TAG"', release)
         self.assertIn('scripts/publish-payload.sh "$TAG" dist', release)
@@ -118,14 +120,16 @@ class Repository(unittest.TestCase):
         workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text())
         self.assertEqual(workspace['workspace']['dependencies']['onebudgetspec-core'], '=' + pins['CORE_CLI_VERSION'])
 
-    def test_action_inputs_are_those_of_v0_5_0(self):
-        released = action_inputs((ROOT / 'crates/repo-checks/fixtures/v0.5.0/action.yml').read_text())
+    def test_action_inputs_and_outputs_are_those_of_v0_5_0_and_v0_6_0(self):
         text = (ROOT / 'action.yml').read_text()
-        self.assertEqual(action_inputs(text), released, 'a workflow written for v0.5.0 must keep working: change only descriptions')
+        for release in ('v0.5.0', 'v0.6.0'):
+            released = action_interface((ROOT / f'crates/repo-checks/fixtures/{release}/action.yml').read_text())
+            self.assertEqual(action_interface(text), released,
+                             f'a workflow written for {release} must keep working: change only descriptions')
         for old, new in (('  artifact-name:', '  results-name:'), ('default: budget-history', 'default: history'),
-                         ('required: true', 'required: false')):
+                         ('required: true', 'required: false'), ('\nruns:', '\noutputs:\n  exit:\n    value: none\nruns:')):
             self.assertEqual(text.count(old), 1, old)
-            self.assertNotEqual(action_inputs(text.replace(old, new)), released, f'planted {new!r}')
+            self.assertNotEqual(action_interface(text.replace(old, new)), released, f'planted {new!r}')
 
     def test_configuration_restatements(self):
         workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text())
@@ -438,8 +442,8 @@ class ReleaseRunners(unittest.TestCase):
         self.assert_own_archive_written(self.build(self.TARGETS['own']))
 
 
-class ReleaseWorkflow(unittest.TestCase):
-    """Runs release.yml's own lines on both routes; only GitHub's runner and the scripts they call are doubled."""
+class ReleaseRun(unittest.TestCase):
+    """Runs release.yml's own lines as its jobs' needs allow; GitHub's runner alone is doubled."""
 
     WORKFLOW = mapping((ROOT / '.github/workflows/release.yml').read_text())
     JOBS = mapping(WORKFLOW['jobs'])
@@ -462,16 +466,17 @@ class ReleaseWorkflow(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.workspace = Path(temporary.name)
+        self.path = os.environ['PATH']
         self.received = self.workspace / 'received'
         self.received.touch()
-        (self.workspace / 'scripts').mkdir()
-        for script in ('build-action-archive.sh', 'publish-payload.sh', 'publish-crate.sh'):
-            (self.workspace / 'scripts' / script).write_text('echo "$(basename "$0") $*" >> "$RECEIVED"\n')
+
+    def uses(self, action, ref):
+        """What an action a job uses does to its workspace, where a journey needs it to; `ref` is a checkout's."""
 
     def run_line(self, line, env):
         # bash -e is what GitHub runs a step with when the step names no shell. Nothing else is
         # inherited, so a line can only learn the tag from what the workflow gave it.
-        environment = {'PATH': os.environ['PATH'], 'RECEIVED': str(self.received), **env}
+        environment = {'PATH': self.path, 'RECEIVED': str(self.received), **env}
         return run([shutil.which('bash'), '-e', '-c', line], env=environment, cwd=self.workspace)
 
     def run_job(self, name, job, entry, contexts):
@@ -480,8 +485,12 @@ class ReleaseWorkflow(unittest.TestCase):
         scope['env'] = {**contexts['env'], **{key: expand(value, scope) for key, value in mapping(job.get('env', '')).items()}}
         checkouts = []
         for step in self.steps(job):
-            if step.get('uses', '').startswith('actions/checkout@'):
-                checkouts.append((name, expand(mapping(step['with'])['ref'], scope)))
+            if 'uses' in step:
+                action = step['uses'].split('@')[0]
+                ref = expand(mapping(step.get('with', '')).get('ref', contexts['github']['ref_name']), scope)
+                if action == 'actions/checkout':
+                    checkouts.append((name, ref))
+                self.uses(action, ref)
             if 'run' in step:
                 env = {**scope['env'], 'GITHUB_REF_NAME': contexts['github']['ref_name']}
                 env.update({key: expand(value, scope) for key, value in mapping(step.get('env', '')).items()})
@@ -509,6 +518,16 @@ class ReleaseWorkflow(unittest.TestCase):
                 passed.add(name)
         return self.received.read_text().splitlines(), checkouts
 
+
+class ReleaseWorkflow(ReleaseRun):
+    """What release.yml's lines hand to the scripts they call, on both routes; those scripts are doubled."""
+
+    def setUp(self):
+        super().setUp()
+        (self.workspace / 'scripts').mkdir()
+        for script in ('build-action-archive.sh', 'publish-payload.sh', 'move-major-tag.sh', 'publish-crate.sh'):
+            (self.workspace / 'scripts' / script).write_text('echo "$(basename "$0") $*" >> "$RECEIVED"\n')
+
     def test_it_starts_on_a_published_release_or_by_hand_with_a_required_tag(self):
         triggers = mapping(self.WORKFLOW['on'])
         self.assertEqual(set(triggers), {'release', 'workflow_dispatch'})
@@ -525,9 +544,11 @@ class ReleaseWorkflow(unittest.TestCase):
                 received, checkouts = self.publish(route(tag))
                 # The archive script's interface is the bare version, so this line strips the v.
                 builds = [f'build-action-archive.sh {tag.removeprefix("v")} {target}' for target in self.TARGETS]
-                self.assertEqual(received, [*builds, f'publish-payload.sh {tag} dist', f'publish-crate.sh {tag}'])
+                self.assertEqual(received, [*builds, f'publish-payload.sh {tag} dist', f'move-major-tag.sh {tag}',
+                                            f'publish-crate.sh {tag}'])
                 ref = f'refs/tags/{tag}'
-                self.assertEqual(checkouts, [('archives', ref)] * 3 + [('payload', ref), ('crate', ref)])
+                self.assertEqual(checkouts, [('archives', ref)] * 3 + [('payload', ref),
+                                                                   ('major-tag', route(tag)['github']['ref_name']), ('crate', ref)])
 
     def test_a_refused_tag_stops_the_whole_run_before_any_checkout(self):
         for tag in ('', 'main'):
@@ -547,10 +568,138 @@ class ReleaseWorkflow(unittest.TestCase):
                 self.assertNotEqual(answer.returncode, 0)
                 self.assertIn('is not a release tag like v1.2.3', answer.stderr)
 
-    def test_three_archives_then_the_payload_then_the_crate(self):
-        archives, payload, crate = (mapping(self.JOBS[name]) for name in ('archives', 'payload', 'crate'))
+    def test_three_archives_then_the_payload_then_v1_then_the_crate(self):
+        archives, payload, major, crate = (mapping(self.JOBS[name]) for name in ('archives', 'payload', 'major-tag', 'crate'))
         self.assertEqual(re.findall(r'target: ([^ ]+) \}', archives['strategy']), self.TARGETS)
-        self.assertEqual((payload['needs'], crate['needs']), ('[archives]', '[payload]'))
+        self.assertEqual((payload['needs'], major['needs'], crate['needs']), ('[archives]', '[payload]', '[payload, major-tag]'))
+        self.assertEqual(mapping(major['permissions']), {'contents': 'write'})
+
+
+class MajorTag(ReleaseRun):
+    """Where `v1` is after release.yml ran for a release, the scripts it calls and git being the real ones: only the
+    archive builds and the crate's publication are doubled, and the release host at its `gh` and `curl` boundary."""
+
+    def setUp(self):
+        super().setUp()
+        self.origin = self.workspace / 'origin.git'
+        self.source = self.workspace / 'source'
+        self.job, self.artifacts, self.assets = (self.workspace / name for name in ('job', 'artifacts', 'assets'))
+        for directory in (self.artifacts, self.assets, self.workspace / 'bin'):
+            directory.mkdir()
+        self.git('init', '--quiet', '--bare', str(self.origin), cwd=self.workspace)
+        # The host's own account of each tag it was made to move, among the uploads in order.
+        hook = self.origin / 'hooks/post-receive'
+        hook.write_text(f'#!/bin/sh\nwhile read -r _ _ ref; do case "$ref" in refs/tags/v[0-9]) echo "moved $ref" >> {self.received};; esac; done\n')
+        hook.chmod(0o755)
+        shutil.copytree(ROOT / 'scripts', self.source / 'scripts')
+        for file in ('action.yml', 'release-targets.toml'):
+            shutil.copy2(ROOT / file, self.source)
+        (self.source / 'scripts/build-action-archive.sh').write_text(
+            'mkdir -p dist && echo "$2" > "dist/onebudgetspec-github-action-$1-$2.tar.gz"\n')
+        (self.source / 'scripts/publish-crate.sh').write_text('echo "crate $1" >> "$RECEIVED"\n')
+        self.git('init', '--quiet', '--initial-branch', 'main')
+        self.git('remote', 'add', 'origin', str(self.origin))
+        for tool, body in (('gh', f'''
+import pathlib, shutil, sys
+tag, files = sys.argv[3], [argument for argument in sys.argv[4:] if pathlib.Path(argument).is_file()]
+if pathlib.Path({str(self.workspace / 'host-down')!r}).exists():
+    sys.exit('HTTP 502: the upload was refused')
+release = pathlib.Path({str(self.assets)!r}) / tag
+release.mkdir(exist_ok=True)
+for file in files:
+    shutil.copy(file, release)
+open({str(self.received)!r}, 'a').write(f'payload {{tag}}\\n')
+'''), ('curl', f'''
+import json, pathlib, sys
+assets, url = pathlib.Path({str(self.assets)!r}), sys.argv[-1]
+if '/releases/tags/' in url:
+    tag = url.rsplit('/', 1)[1]
+    held = sorted((assets / tag).iterdir()) if (assets / tag).is_dir() else []
+    listed = [{{'name': file.name, 'browser_download_url': f'https://assets.example/{{tag}}/{{file.name}}'}} for file in held]
+    answer, status = json.dumps({{'tag_name': tag, 'draft': False, 'prerelease': False, 'assets': listed}}), 200 if held else 404
+else:
+    answer, status = (assets / url.split('assets.example/')[1]).read_text(), 200
+sys.stdout.write(f'{{answer}}\\n{{status}}')
+''')):
+            script = self.workspace / 'bin' / tool
+            script.write_text(f'#!{sys.executable}{body}')
+            script.chmod(0o755)
+        self.path = f'{self.workspace / "bin"}{os.pathsep}{self.path}'
+
+    def git(self, *arguments, cwd=None):
+        answer = run(['git', '-c', 'user.name=release', '-c', 'user.email=release@example.invalid', *arguments], cwd=cwd or self.source)
+        self.assertEqual(answer.returncode, 0, answer.stderr)
+        return answer.stdout.strip()
+
+    def uses(self, action, ref):
+        # Each job has a workspace of its own, and hands files on only as artifacts.
+        if action == 'actions/checkout':
+            shutil.rmtree(self.job, ignore_errors=True)
+            self.git('clone', '--quiet', '--depth', '1', '--branch', ref.removeprefix('refs/tags/'), self.origin.as_uri(),
+                     str(self.job), cwd=self.workspace)
+        elif action == 'actions/upload-artifact':
+            shutil.copytree(self.job / 'dist', self.artifacts, dirs_exist_ok=True)
+        elif action == 'actions/download-artifact':
+            shutil.copytree(self.artifacts, self.job / 'dist', dirs_exist_ok=True)
+
+    def run_line(self, line, env):
+        environment = {'PATH': self.path, 'RECEIVED': str(self.received), 'GITHUB_REPOSITORY': 'owner/repo', **env}
+        return run([shutil.which('bash'), '-e', '-c', line], env=environment, cwd=self.job if self.job.exists() else self.workspace)
+
+    def release(self, tag, by_hand=False):
+        """Cut a release, an annotated tag as release-plz makes it, and run the workflow it starts."""
+        if not self.git('tag', '--list', tag):
+            self.git('add', '-A')
+            self.git('commit', '--quiet', '--allow-empty', '-m', f'chore: release {tag}')
+            self.git('tag', '-a', tag, '-m', tag)
+            self.git('push', '--quiet', 'origin', 'main', tag)
+        self.received.write_text('')
+        shutil.rmtree(self.artifacts)
+        self.artifacts.mkdir()
+        done, _ = self.publish((self.by_hand if by_hand else self.released)(tag))
+        return done
+
+    def assert_v1_on(self, tag):
+        self.assertEqual(self.git('rev-parse', 'refs/tags/v1', cwd=self.origin), self.git('rev-parse', f'{tag}^{{commit}}'))
+
+    def test_v1_moves_to_each_1_x_release_once_its_payload_is_published(self):
+        for tag in ('v1.0.0', 'v1.9.0', 'v1.10.0'):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.release(tag), [f'payload {tag}', 'moved refs/tags/v1', f'crate {tag}'])
+                self.assert_v1_on(tag)
+        # Republished by hand, an older release takes no repository back to it.
+        self.assertEqual(self.release('v1.9.0', by_hand=True), ['payload v1.9.0', 'crate v1.9.0'])
+        self.assert_v1_on('v1.10.0')
+
+    def test_v1_stays_where_it_was_when_the_payload_is_not_published(self):
+        self.release('v1.0.0')
+        (self.workspace / 'host-down').touch()
+        self.assertEqual(self.release('v1.1.0'), [])
+        self.assert_v1_on('v1.0.0')
+        # Published by hand once the host answers, that release takes v1.
+        (self.workspace / 'host-down').unlink()
+        self.assertEqual(self.release('v1.1.0', by_hand=True), ['payload v1.1.0', 'moved refs/tags/v1', 'crate v1.1.0'])
+        self.assert_v1_on('v1.1.0')
+
+    def test_v1_stays_where_it_was_for_another_major_and_a_pre_release(self):
+        self.release('v1.0.0')
+        for tag in ('v1.1.0-rc.1', 'v2.0.0'):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.release(tag), [f'payload {tag}', f'crate {tag}'])
+                self.assert_v1_on('v1.0.0')
+        self.assertEqual(self.git('tag', '--list', 'v2', cwd=self.origin), '')
+
+    def test_the_script_moves_nothing_for_a_release_with_no_readable_payload(self):
+        self.release('v1.0.0')
+        self.git('commit', '--quiet', '--allow-empty', '-m', 'chore: release v1.1.0')
+        self.git('tag', '-a', 'v1.1.0', '-m', 'v1.1.0')
+        self.git('push', '--quiet', 'origin', 'main', 'v1.1.0')
+        for tag, status, reason in (('v1.1.0', 1, 'has no usable action payload'), ('nonsense', 2, 'expected a release tag')):
+            with self.subTest(tag=tag):
+                answer = self.run_line('bash scripts/move-major-tag.sh "$TAG"', {'TAG': tag})
+                self.assertEqual(answer.returncode, status, answer.stderr)
+                self.assertIn(reason, answer.stderr)
+                self.assert_v1_on('v1.0.0')
 
 
 class Publishing(unittest.TestCase):
@@ -700,7 +849,7 @@ BUDGET_RESULTS = {
 COLLECTOR = 'budget-results'
 COLLECTOR_PUSH_WORKFLOW = '.github/workflows/budget-results.yml'
 COLLECTOR_PERMISSIONS = {'contents': 'read', 'actions': 'read', 'pull-requests': 'write'}
-RELEASED_ACTION = re.compile(r'nickderobertis/onebudgetspec-github-action@v\d+\.\d+\.\d+$')
+RELEASED_ACTION = re.compile(r'nickderobertis/onebudgetspec-github-action@v(?:1|\d+\.\d+\.\d+)$')
 # A step running one of these measures budgets.
 MEASURES = re.compile(r'\bjust (?:check|budgets)\b|\bonebudgetspec check\b')
 # The action's own fixture directories hold no production budgets; the rest are build and tool trees.

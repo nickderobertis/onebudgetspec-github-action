@@ -36,15 +36,14 @@ unrelated improvements separately rather than widening a task.
 
 ## Commits, releases, and merging
 
-Conventional Commits and semantic versioning drive release-plz. Pre-1.0 feat and
-breaking changes bump minor; fix/perf/refactor/build bump patch; docs/ci/test/style/
-chore do not release. Post-1.0 breaking changes bump major.
+Conventional Commits and semantic versioning drive release-plz. Breaking changes bump major, feat
+minor, fix/perf/refactor/build patch; docs/ci/test/style/chore do not release.
 Squash-only merging, ordinary PR auto-merge allowed, merged branch deletion,
 linear history and all correctness checks required; admins may override.
 The broader tier runs on release PRs; ordinary changes use affected checks.
 Release PRs auto-merge once their checks pass; release-plz only versions, tags and cuts the
 GitHub Release, whose publication fires release.yml: the action payload first, verified through
-the release probe, the crate last. No manual version editing, tagging or deploy step; only a
+the release probe, then the `v1` tag repositories reference, the crate last. No manual version editing, tagging or deploy step; only a
 failed publish is started by hand, dispatching release.yml from main with its tag. Release
 orchestration uses RELEASE_PLZ_TOKEN so downstream workflows can run; publication uses
 CARGO_REGISTRY_TOKEN. Credentials are user-managed; see README.md.

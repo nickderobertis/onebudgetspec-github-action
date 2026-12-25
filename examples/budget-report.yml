@@ -43,7 +43,7 @@ jobs:
           fetch-depth: 0
       # A red check's last step opens its log with the verdict, naming each failing budget against its
       # limit, and each one is an error annotation on the pull request.
-      - uses: nickderobertis/onebudgetspec-github-action@v0.2.0
+      - uses: nickderobertis/onebudgetspec-github-action@v1
         with:
           token: ${{ github.token }}
           # What the test jobs saved with `onebudgetspec check --save-results` and uploaded with

@@ -6,14 +6,17 @@
 #![cfg(unix)]
 mod support;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-const PROBE_MODE: &str = "E2E_DRIVER_ISOLATION_PROBE";
+/// Set in a probe, to the file it creates once its driver is built.
+const PROBE_DRIVER_BUILT: &str = "E2E_DRIVER_ISOLATION_PROBE_DRIVER_BUILT";
 const PROBES: usize = 4;
 const SPAWNS_PER_PROBE: usize = 200;
+/// From the first probe's driver being built to the last probe's exit. Compiling it is left out:
+/// how long that takes is the host's load, not whether the driver stayed where it was.
 const DEADLINE: Duration = Duration::from_secs(300);
 const ABSENT_FOR: Duration = Duration::from_millis(100);
 const TEST_NAME: &str = "a_sibling_build_in_the_same_target_never_takes_the_driver_away";
@@ -66,13 +69,17 @@ fn sibling_build(scratch: &Path) {
     );
 }
 
+fn driver_built(scratch: &Path) -> PathBuf {
+    scratch.join("driver-built")
+}
+
 fn start_probe(executable: &Path, scratch: &Path, index: usize) -> Child {
     let log = |stream: &str| {
         std::fs::File::create(scratch.join(format!("probe-{index}.{stream}"))).expect("probe log")
     };
     clean(Command::new(executable), scratch)
         .args(["--exact", TEST_NAME, "--nocapture"])
-        .env(PROBE_MODE, "1")
+        .env(PROBE_DRIVER_BUILT, driver_built(scratch))
         .stdin(Stdio::null())
         .stdout(log("out"))
         .stderr(log("err"))
@@ -80,23 +87,37 @@ fn start_probe(executable: &Path, scratch: &Path, index: usize) -> Child {
         .expect("the copied test binary spawns")
 }
 
-fn wait_within_deadline(mut probe: Child, started: Instant) -> bool {
-    loop {
-        if let Some(status) = probe.try_wait().expect("the probe can be waited on") {
-            return status.success();
+/// Whether every probe succeeded before the deadline; one still running then is killed.
+fn all_pass_within_deadline(mut probes: Vec<Child>, driver_built: &Path) -> bool {
+    let mut built_at = None;
+    let mut passed = true;
+    while !probes.is_empty() {
+        if built_at.is_none() && driver_built.exists() {
+            built_at = Some(Instant::now());
         }
-        if started.elapsed() > DEADLINE {
-            let _ = probe.kill();
-            let _ = probe.wait();
-            return false;
-        }
+        let expired = built_at.is_some_and(|built_at| built_at.elapsed() > DEADLINE);
+        probes.retain_mut(|probe| {
+            if let Some(status) = probe.try_wait().expect("the probe can be waited on") {
+                passed &= status.success();
+                return false;
+            }
+            if expired {
+                let _ = probe.kill();
+                let _ = probe.wait();
+                passed = false;
+            }
+            !expired
+        });
         std::thread::sleep(Duration::from_millis(50));
     }
+    passed
 }
 
 #[test]
 fn a_sibling_build_in_the_same_target_never_takes_the_driver_away() {
-    if std::env::var_os(PROBE_MODE).is_some() {
+    if let Some(driver_built) = std::env::var_os(PROBE_DRIVER_BUILT) {
+        support::binary();
+        std::fs::File::create(driver_built).expect("the scratch directory is writable");
         for _ in 0..SPAWNS_PER_PROBE {
             let output = Command::new(support::binary())
                 .arg("--version")
@@ -106,7 +127,6 @@ fn a_sibling_build_in_the_same_target_never_takes_the_driver_away() {
         }
         return;
     }
-    let started = Instant::now();
     let scratch = tempfile::tempdir().expect("scratch target directory");
     let scratch = scratch.path();
     let deps = scratch.join("debug/deps");
@@ -141,10 +161,7 @@ fn a_sibling_build_in_the_same_target_never_takes_the_driver_away() {
         let probes: Vec<Child> = (0..PROBES)
             .map(|index| start_probe(&executable, scratch, index))
             .collect();
-        let passed: Vec<bool> = probes
-            .into_iter()
-            .map(|probe| wait_within_deadline(probe, started))
-            .collect();
+        let passed = all_pass_within_deadline(probes, &driver_built(scratch));
         stop.store(true, Ordering::Relaxed);
         competing.join().expect("the competing build finishes");
         passed
@@ -158,8 +175,8 @@ fn a_sibling_build_in_the_same_target_never_takes_the_driver_away() {
         })
         .collect();
     assert!(
-        passed.iter().all(|passed| *passed) && !logs.contains("NotFound"),
-        "a probe failed or passed the {DEADLINE:?} deadline: {logs}"
+        passed && !logs.contains("NotFound"),
+        "a probe failed, or outlasted {DEADLINE:?} after the driver was built: {logs}"
     );
     assert_eq!(
         logs.matches("test result: ok. 1 passed").count(),

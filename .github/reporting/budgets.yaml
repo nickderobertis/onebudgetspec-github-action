@@ -4,12 +4,12 @@ budgets:
     description: >-
       Budget job GitHub API requests per run, REST and GraphQL with retries and pages: one complete PR
       or base job with 49 budget rows and a history of 20 commits, the last 9 of them base pushes after its
-      newest checkpoint, the most the default settings leave. The count includes the CI-time reads budget
-      commands make on a pull request and the merged-run reads of a base push. Artifact and storage
+      newest checkpoint, held by the previous push's one rolling entry. The count includes the CI-time reads
+      budget commands make on a pull request and the merged-run reads of a base push. Artifact and storage
       transfers are reported beside it and not counted in it.
     labels: [ci-report]
     measure: reported
     command: [onebudgetspec-github-action, telemetry, --metric, report-github-api-requests-per-run, --input, .telemetry/report-job.json]
     unit: requests
     direction: max
-    threshold: 20
+    threshold: 10

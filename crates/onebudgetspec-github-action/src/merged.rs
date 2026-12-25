@@ -5,7 +5,7 @@
 //! no `pull_request` run, 3 when none of those runs left the artifact.
 use onebudgetspec_core::measured::MeasuredRun;
 
-use crate::host::{NamedArtifact, Reader};
+use crate::host::{NamedArtifact, NamedArtifacts, Reader};
 use crate::state::file;
 
 /// The most a saved `budget-run.json` may hold; a result's `detail` alone can reach 152.6 KB.
@@ -20,7 +20,7 @@ pub const PHASE: &str = "history";
 /// The listing of every artifact of the results' name, newest first, read at most once a run.
 pub struct Listing {
     name: String,
-    read: Option<Result<Vec<NamedArtifact>, String>>,
+    read: Option<Result<NamedArtifacts, String>>,
 }
 
 impl Listing {
@@ -45,12 +45,17 @@ impl Listing {
     /// The listing, asked for the first time it is needed.
     pub fn artifacts(&mut self, reader: &mut Reader<'_>) -> Result<&[NamedArtifact], String> {
         let name = self.name.clone();
-        let read = self.read.get_or_insert_with(|| {
-            reader
-                .named_artifacts(PHASE, &name, ARTIFACT_PAGES)
-                .map(|listed| listed.artifacts)
-        });
-        read.as_deref().map_err(String::clone)
+        let read = self
+            .read
+            .get_or_insert_with(|| reader.named_artifacts(PHASE, &name, None, ARTIFACT_PAGES));
+        read.as_ref()
+            .map(|listed| listed.artifacts.as_slice())
+            .map_err(String::clone)
+    }
+
+    /// The listing as it was read, where it was.
+    pub fn already_read(&self) -> Option<&NamedArtifacts> {
+        self.read.as_ref()?.as_ref().ok()
     }
 }
 

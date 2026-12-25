@@ -8,7 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use onebudgetspec_core::ListedBudget;
 use onebudgetspec_core::comparison::{BudgetRun, validate_history};
 use onebudgetspec_core::delivery::{DeliveryResult, HistoricalFlag, PublishRequest};
-use onebudgetspec_core::history::{BaseHistory, CheckpointSetup, Commit, HistoryUpdate};
+use onebudgetspec_core::history::{
+    BaseHistory, CheckpointSetup, Commit, HistoryPack, HistoryUpdate, ROLLING_ARTIFACT,
+};
 use onebudgetspec_core::measured::{
     self, MeasuredComparison, MeasuredInput, MeasuredList, MeasuredRun,
 };
@@ -20,11 +22,12 @@ use crate::catalog;
 use crate::checkout;
 use crate::cli::{Mode, ReportArgs, ReproduceArgs};
 use crate::finish;
-use crate::history::{self, Checkpoint, Found, Prior};
+use crate::history::{self, Prior, Reach, Saving};
 use crate::host::Reader;
 use crate::job_log::{self, JobLog};
 use crate::merged::{self, Listing};
 use crate::proxy::{self, Wiring};
+use crate::rolling::{Artifacts, Rolling};
 use crate::rows::{self, Asked, SavedResults, Taken};
 use crate::saved::NO_SAVED_RESULT;
 use crate::settings;
@@ -101,6 +104,14 @@ impl<'a> Config<'a> {
             .map_err(|_| invalid("--repo must be OWNER/NAME"))?;
         if args.attempt == 0 {
             return Err(invalid("--attempt must be positive"));
+        }
+        if [&args.artifact_name, &args.history_artifact_name]
+            .into_iter()
+            .any(|name| name == ROLLING_ARTIFACT)
+        {
+            return Err(invalid(&format!(
+                "--artifact-name and --history-artifact-name must not be {ROLLING_ARTIFACT}, where base pushes save the rolling history"
+            )));
         }
         if args.artifact_name.trim().is_empty() {
             return Err(invalid("--artifact-name must not be blank"));
@@ -301,10 +312,11 @@ pub fn run(args: &ReportArgs) -> Result<ExitCode, Failure> {
     answer
 }
 
-/// What the base history read gave this run: what it found, the file before, the branch's
-/// commits from the checkout, and what the plugin's read cost.
+/// What the base history read gave this run: how a base push saves its own, how far back the file
+/// before goes and the file itself, the branch's commits from the checkout, and what the read cost.
 struct Read {
-    found: Found,
+    saving: Saving,
+    reach: Reach,
     prior: Option<(Vec<u8>, Prior)>,
     commits: Vec<Commit>,
     cost: Value,
@@ -347,6 +359,7 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
     let phase_start = now();
     let read = read_and_fill(
         &config,
+        &current,
         checkpoints,
         (&wiring, &mut reader, &mut listing),
         &mut diagnostics,
@@ -386,8 +399,8 @@ fn report(args: &ReportArgs, log: Option<&JobLog>) -> Result<ExitCode, Failure> 
     )
 }
 
-/// The state directory, emptied of an earlier run's request log, the run's wiring, and an empty
-/// directory for the checkpoint. A reused `--out` loses the history files only a base push of
+/// The state directory, emptied of an earlier run's requests and host answers, the run's wiring, and
+/// an empty directory for the push's history. A reused `--out` loses the history files only a base push of
 /// this release or an earlier one saved.
 fn prepared(args: &ReportArgs) -> Result<(PathBuf, Wiring), Failure> {
     let state_directory = state::state_directory(&args.out);
@@ -399,6 +412,16 @@ fn prepared(args: &ReportArgs) -> Result<(PathBuf, Wiring), Failure> {
     })?;
     if let Some(history_out) = &args.history_out {
         reset_history_out(history_out)?;
+    }
+    let rolling_reads = state_directory.join(file::ROLLING_READS);
+    match std::fs::remove_dir_all(&rolling_reads) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(Failure::output(format!(
+                "cannot reset {}: {error}; choose a writable --out",
+                rolling_reads.display()
+            )));
+        }
+        _ => {}
     }
     for saved in [file::UPDATE, file::ROLLING] {
         remove_earlier(&args.out.join(saved), "--out")?;
@@ -459,7 +482,7 @@ impl Continuation<'_> {
             "deny_credentials": denies_credentials(args.mode),
             "history_cost": self.read.cost,
             "run_own": args.mode != Mode::Privileged && !args.collect_only,
-            "checkpoint": self.checkpoint(),
+            "history_save": (args.mode == Mode::Base).then_some(&self.read.saving),
             "checkpoint_every": self.checkpoints.every(),
             "collect_only": args.collect_only,
             "base": args.mode == Mode::Base,
@@ -470,31 +493,41 @@ impl Continuation<'_> {
             "settings_line": self.settings_line,
         })
     }
-
-    /// Whether this push saves a checkpoint, counting its own commit once: the read counted it
-    /// where it read at that commit, as the action has it do.
-    fn checkpoint(&self) -> Checkpoint {
-        let head = &self.config.head_sha;
-        let own_commits = usize::from(!self.read.commits.iter().any(|commit| commit.sha == *head));
-        Checkpoint::decide(&self.read.found, self.checkpoints.every(), own_commits)
-    }
 }
 
 /// Read the base history, and on a base push fill in what it is missing, saving the runs filled
-/// in beside the results: until a checkpoint holds them, that is how they reach a reader.
+/// in beside the results.
 fn read_and_fill(
     config: &Config<'_>,
+    current: &MeasuredRun,
     checkpoints: CheckpointSetup,
     (wiring, reader, listing): (&Wiring, &mut Reader<'_>, &mut Listing),
     diagnostics: &mut Vec<String>,
 ) -> Result<Read, Failure> {
     let args = config.args;
-    let read = read_history(config, checkpoints, wiring, reader, diagnostics);
     if args.mode != Mode::Base {
-        return Ok(read);
+        return Ok(read_history(
+            config,
+            checkpoints,
+            wiring,
+            reader,
+            diagnostics,
+        ));
     }
+    let read = if reads_host(config) {
+        read_rolling(config, current, checkpoints, (wiring, listing), diagnostics)?
+    } else {
+        read_history(config, checkpoints, wiring, reader, diagnostics)
+    };
     let gathered = if reads_host(config) && !read.commits.is_empty() {
-        history::gather(reader, listing, &args.base_ref, &read.commits, read.prior())
+        history::gather(
+            reader,
+            listing,
+            &args.base_ref,
+            &read.commits,
+            read.prior(),
+            &read.reach,
+        )
     } else {
         history::Gathered::default()
     };
@@ -504,11 +537,129 @@ fn read_and_fill(
     Ok(read)
 }
 
+/// A base push's read of the history on the host, by rolling forward what the previous push saved.
+fn read_rolling(
+    config: &Config<'_>,
+    current: &MeasuredRun,
+    checkpoints: CheckpointSetup,
+    (wiring, listing): (&Wiring, &Listing),
+    diagnostics: &mut Vec<String>,
+) -> Result<Read, Failure> {
+    let args = config.args;
+    let mut read = Read::nothing();
+    if let Err(reason) = credential() {
+        read.unavailable(reason, diagnostics);
+        return Ok(read);
+    }
+    if !read.list_commits(config, diagnostics) {
+        return Ok(read);
+    }
+    let artifacts = Artifacts {
+        results: args.artifact_name.clone(),
+        history: args.history_artifact_name.clone(),
+    };
+    let rolling = Rolling::open(
+        wiring,
+        &config.repository,
+        &args.base_ref,
+        &artifacts,
+        &state::state_directory(&args.out),
+    )?;
+    if let Some(listed) = listing.already_read() {
+        rolling.listed(&args.artifact_name, &listed.artifacts, listed.complete);
+    }
+    let base = history::read_base(&rolling, current, &read.commits, checkpoints.every());
+    read.cost = rolling.requests().into();
+    rolling.keep()?;
+    let base = match base {
+        Ok(base) => base,
+        Err(reason) => {
+            read.unavailable(reason, diagnostics);
+            return Ok(read);
+        }
+    };
+    diagnostics.extend(base.notes);
+    if let Reach::SinceCheckpoint { commits, .. } = &base.reach {
+        diagnostics.push(format!(
+            "compared with the {commits} base commit(s) since the newest checkpoint; a pull request compares with the whole history"
+        ));
+    }
+    if base
+        .history
+        .as_ref()
+        .is_none_or(|history| history.len() <= 1)
+        && !matches!(base.reach, Reach::SinceCheckpoint { .. })
+    {
+        diagnostics.push(
+            "no baseline yet: no base push before this one saved a result its history can hold"
+                .into(),
+        );
+    }
+    read.prior = base
+        .history
+        .map(|history| keep_prior(args, &history))
+        .transpose()?;
+    read.reach = base.reach;
+    read.saving = Saving::Rolling {
+        onto: base.onto,
+        artifacts,
+    };
+    Ok(read)
+}
+
+/// Save `history` where `finish` reads the file before.
+fn keep_prior(args: &ReportArgs, history: &HistoryPack) -> Result<(Vec<u8>, Prior), Failure> {
+    let path = prior_path(args);
+    state::write_json(&path, history)?;
+    history::read_prior(&path)
+        .unwrap_or_else(|| Err("it is gone".into()))
+        .map_err(|reason| Failure::output(format!("{}: {reason}", path.display())))
+}
+
+/// Refuse to read the host with no credential for it.
+fn credential() -> Result<(), String> {
+    if std::env::var_os("GH_TOKEN").is_none() && std::env::var_os("GITHUB_TOKEN").is_none() {
+        return Err("no GitHub credential: set GH_TOKEN or GITHUB_TOKEN".into());
+    }
+    Ok(())
+}
+
 impl Read {
-    /// Record that there is no history to read, and why, in the report and for the checkpoint.
+    /// Nothing read yet, and no history to save but a first checkpoint.
+    fn nothing() -> Self {
+        Self {
+            saving: Saving::Checkpoint,
+            reach: Reach::Whole,
+            prior: None,
+            commits: Vec::new(),
+            cost: Value::Null,
+        }
+    }
+
+    /// Record that there is no history to read, and why, in the report and for the push's own.
     fn unavailable(&mut self, reason: String, diagnostics: &mut Vec<String>) {
         diagnostics.push(format!("baseline unavailable: {reason}"));
-        self.found = Found::Unavailable { reason };
+        self.saving = Saving::Unread { reason };
+    }
+
+    /// Take the base branch's commits from the checkout; false, saying why, when they cannot be read.
+    fn list_commits(&mut self, config: &Config<'_>, diagnostics: &mut Vec<String>) -> bool {
+        match checkout::base_commits(&config.base_sha) {
+            Ok(commits) => {
+                self.commits = commits;
+                true
+            }
+            Err(reason) => {
+                self.unavailable(
+                    format!(
+                        "the base branch's commits cannot be read at {}: {reason}; check out full history",
+                        config.base_sha
+                    ),
+                    diagnostics,
+                );
+                false
+            }
+        }
     }
 
     fn prior(&self) -> Option<&Prior> {
@@ -523,7 +674,7 @@ fn prior_path(args: &ReportArgs) -> PathBuf {
         .unwrap_or_else(|| state::state_directory(&args.out).join(file::PRIOR))
 }
 
-/// Empty `directory` of an earlier run's checkpoint, so only this run's can be uploaded.
+/// Empty `directory` of an earlier run's history, so only this run's can be uploaded.
 fn reset_history_out(directory: &Path) -> Result<(), Failure> {
     std::fs::create_dir_all(directory).map_err(|error| {
         Failure::output(format!(
@@ -531,7 +682,10 @@ fn reset_history_out(directory: &Path) -> Result<(), Failure> {
             directory.display()
         ))
     })?;
-    remove_earlier(&directory.join(file::PACK), "--history-out")
+    for saved in [file::PACK, file::UPDATE, file::BUDGET_RUN] {
+        remove_earlier(&directory.join(saved), "--history-out")?;
+    }
+    Ok(())
 }
 
 /// Remove the file an earlier run saved at `path`, in the directory `flag` names.
@@ -754,12 +908,7 @@ fn read_history(
     diagnostics: &mut Vec<String>,
 ) -> Read {
     let args = config.args;
-    let mut read = Read {
-        found: Found::NoCheckpoint,
-        prior: None,
-        commits: Vec::new(),
-        cost: Value::Null,
-    };
+    let mut read = Read::nothing();
     if args.mode == Mode::Privileged {
         return read;
     }
@@ -767,18 +916,8 @@ fn read_history(
         diagnostics.push("baseline unavailable: this run names no base branch".into());
         return read;
     }
-    match checkout::base_commits(&config.base_sha) {
-        Ok(commits) => read.commits = commits,
-        Err(reason) => {
-            read.unavailable(
-                format!(
-                    "the base branch's commits cannot be read at {}: {reason}; check out full history",
-                    config.base_sha
-                ),
-                diagnostics,
-            );
-            return read;
-        }
+    if !read.list_commits(config, diagnostics) {
+        return read;
     }
     let path = if let Some(saved) = &args.saved_history {
         saved.clone()
@@ -786,19 +925,15 @@ fn read_history(
         let answer = this_workflow(config, reader).and_then(|workflow| {
             read_host_history(config, checkpoints, wiring, workflow, diagnostics)
         });
-        let (outcome, commits_after) = match answer {
+        let outcome = match answer {
             Ok(answer) => {
                 read.cost = answer.cost["rest_requests"].clone();
-                (answer.outcome, answer.commits_after_checkpoint)
+                answer.outcome
             }
-            Err(reason) => (Outcome::Unavailable { reason }, None),
+            Err(reason) => Outcome::Unavailable { reason },
         };
         match outcome {
-            Outcome::Available => {
-                read.found = commits_after.map_or(Found::NoCheckpoint, |commits_after| {
-                    Found::Checkpoint { commits_after }
-                });
-            }
+            Outcome::Available => {}
             Outcome::Empty { reason } => {
                 diagnostics.push(format!("no baseline yet: {reason}"));
                 return read;
@@ -879,9 +1014,6 @@ fn proven(config: &Config<'_>, prior: &Prior) -> Result<(), String> {
 struct PluginAnswer {
     #[serde(flatten)]
     outcome: Outcome,
-    /// The base commits after the newest checkpoint, those that saved nothing included; none
-    /// with no checkpoint.
-    commits_after_checkpoint: Option<usize>,
     /// Base commits the history does not hold.
     #[serde(default)]
     lost: Vec<Disclosed>,
@@ -912,8 +1044,8 @@ struct Disclosed {
 }
 
 /// Ask the plugin for the base history: the newest checkpoint with the base pushes after it folded
-/// in. A base push takes every one, so the checkpoint it may save is exact; any other run at most
-/// `checkpoints.fold_limit`, past which there is no baseline rather than a partial one.
+/// in, at most `checkpoints.fold_limit` of them, past which there is no baseline rather than a
+/// partial one.
 fn read_host_history(
     config: &Config<'_>,
     checkpoints: CheckpointSetup,
@@ -938,11 +1070,7 @@ fn read_host_history(
         .args(["--history-artifact-name", &args.history_artifact_name])
         .arg("--output")
         .arg(prior_path(args));
-    if args.mode == Mode::Base {
-        command.arg("--fold-all");
-    } else {
-        command.args(["--fold-limit", &checkpoints.fold_limit().to_string()]);
-    }
+    command.args(["--fold-limit", &checkpoints.fold_limit().to_string()]);
     proxy::wire(&mut command, wiring, merged::PHASE, false);
     let output = command
         .output()
@@ -990,9 +1118,7 @@ fn this_workflow(config: &Config<'_>, reader: &mut Reader<'_>) -> Result<u64, St
     let Ok(run_id) = args.run_id.parse::<u64>() else {
         return Err("no --workflow or numeric --run-id names the workflow to read".into());
     };
-    if std::env::var_os("GH_TOKEN").is_none() && std::env::var_os("GITHUB_TOKEN").is_none() {
-        return Err("no GitHub credential: set GH_TOKEN or GITHUB_TOKEN".into());
-    }
+    credential()?;
     let runs = reader
         .commit_runs("workflow", &config.head_sha, &[])
         .map_err(|reason| format!("cannot look up this run's workflow: {reason}"))?;

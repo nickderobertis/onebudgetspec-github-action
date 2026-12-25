@@ -1,0 +1,3400 @@
+{
+ "commits": [
+  "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+  "f793fbff876cd7abbf6e021f992f1c1002ef360b",
+  "bf4446526ea4830f5ac4ab4e6270a580bfa0c628",
+  "5a18a960da73bdb233b2907add1503ca3acb8c5c",
+  "e00c83766fabf77fc5de9926ef920c5b70b97303",
+  "ef5d883d20c922d95254d828c75ef95ef41c8c38",
+  "d345e2b7bf35a5c1e3e4d53d8d36b93afc8307f7",
+  "1fda352d54aba1c98db6c865176e1062587558e8",
+  "3fdc67366212a26d0e26c99e513dd4292e9a3b00",
+  "e45de21a1eef756ca40e86e8b32cdde5d25729cf",
+  "9b4b163f5e9abe155bff9693e9f2bd1598d45d6f",
+  "81bae3dd0996032c2521ceef853633a26cc00402",
+  "afaefed8dc060add2e32d5e5c8526c74e83e3439",
+  "f0b3746a016098eeee13c11c2c02e87e19362a47",
+  "9551d6b0b6d25cbe34971cfb4aa5aa32f5267808",
+  "bf9f9d191b8289e5bfdb20cb8915bd687fc48c2b",
+  "db04fddde3683c8f3562eb1ab7aeaf97c97c7544",
+  "071ed594bf847b818feb641820d8377997388419",
+  "b4581208bd96455f7d4289200b4541e0c1c6845a",
+  "cf33721127701ca7d4c2672165bec1ff028be405",
+  "8b3273d84680390aa700fd584c6e4423bede1727",
+  "5b91903d975c4d04b1740f535f2eab5c9aead20b"
+ ],
+ "reads": {
+  "11": {
+   "base_ref": "main",
+   "budgets": [
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_steady:-$(cat values/steady)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "steady",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 100.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_bundle:-$(cat values/bundle)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "bundle",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 1000.0,
+     "timeout_seconds": null,
+     "unit": "bytes"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_coverage:-$(cat values/coverage)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "id": "coverage",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 80.0,
+     "timeout_seconds": null,
+     "unit": "percent"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_limited:-$(cat values/limited)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "limited",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 40.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_shadow:-$(cat values/shadow)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "shadow",
+     "labels": [
+      "provisional"
+     ],
+     "measure": "reported",
+     "threshold": 40.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "no-such-tool-on-this-runner"
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "needs-a-tool",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 100.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    }
+   ],
+   "carried": [],
+   "catalogs": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   ],
+   "commits": [
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:01:00Z",
+     "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "summary": "base 1"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:02:00Z",
+     "sha": "f793fbff876cd7abbf6e021f992f1c1002ef360b",
+     "summary": "base 2"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:03:00Z",
+     "sha": "bf4446526ea4830f5ac4ab4e6270a580bfa0c628",
+     "summary": "base 3"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:04:00Z",
+     "sha": "5a18a960da73bdb233b2907add1503ca3acb8c5c",
+     "summary": "base 4"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:05:00Z",
+     "sha": "e00c83766fabf77fc5de9926ef920c5b70b97303",
+     "summary": "base 5"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:06:00Z",
+     "sha": "ef5d883d20c922d95254d828c75ef95ef41c8c38",
+     "summary": "base 6"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:07:00Z",
+     "sha": "d345e2b7bf35a5c1e3e4d53d8d36b93afc8307f7",
+     "summary": "base 7"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:08:00Z",
+     "sha": "1fda352d54aba1c98db6c865176e1062587558e8",
+     "summary": "base 8"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:09:00Z",
+     "sha": "3fdc67366212a26d0e26c99e513dd4292e9a3b00",
+     "summary": "base 9"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:10:00Z",
+     "sha": "e45de21a1eef756ca40e86e8b32cdde5d25729cf",
+     "summary": "base 10"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:11:00Z",
+     "sha": "9b4b163f5e9abe155bff9693e9f2bd1598d45d6f",
+     "summary": "base 11"
+    }
+   ],
+   "earlier": [],
+   "links": [],
+   "reasons": [
+    "its command needs no-such-tool-on-this-runner, which this runner does not have"
+   ],
+   "repository": "owner/repo",
+   "runs": [
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 0,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1002",
+     "run_url": "https://github.com/owner/repo/actions/runs/1002",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 1,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       501.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1003",
+     "run_url": "https://github.com/owner/repo/actions/runs/1003",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 2,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       499.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1004",
+     "run_url": "https://github.com/owner/repo/actions/runs/1004",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 3,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1005",
+     "run_url": "https://github.com/owner/repo/actions/runs/1005",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 4,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.2
+      ],
+      [
+       1,
+       502.0
+      ],
+      [
+       2,
+       91.0
+      ],
+      [
+       3,
+       22.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1006",
+     "run_url": "https://github.com/owner/repo/actions/runs/1006",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 5,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.8
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1007",
+     "run_url": "https://github.com/owner/repo/actions/runs/1007",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 7,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       641.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1009",
+     "run_url": "https://github.com/owner/repo/actions/runs/1009",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 8,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       639.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1010",
+     "run_url": "https://github.com/owner/repo/actions/runs/1010",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 9,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       640.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1011",
+     "run_url": "https://github.com/owner/repo/actions/runs/1011",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 10,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       642.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1012",
+     "run_url": "https://github.com/owner/repo/actions/runs/1012",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    }
+   ],
+   "schema_version": 1
+  },
+  "19": {
+   "base_ref": "main",
+   "budgets": [
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_steady:-$(cat values/steady)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "steady",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 100.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_bundle:-$(cat values/bundle)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "bundle",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 1000.0,
+     "timeout_seconds": null,
+     "unit": "bytes"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_coverage:-$(cat values/coverage)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "id": "coverage",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 80.0,
+     "timeout_seconds": null,
+     "unit": "percent"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_limited:-$(cat values/limited)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "limited",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 40.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_shadow:-$(cat values/shadow)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "shadow",
+     "labels": [
+      "provisional"
+     ],
+     "measure": "reported",
+     "threshold": 40.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "no-such-tool-on-this-runner"
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "needs-a-tool",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 100.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    }
+   ],
+   "carried": [],
+   "catalogs": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   ],
+   "commits": [
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:01:00Z",
+     "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "summary": "base 1"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:02:00Z",
+     "sha": "f793fbff876cd7abbf6e021f992f1c1002ef360b",
+     "summary": "base 2"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:03:00Z",
+     "sha": "bf4446526ea4830f5ac4ab4e6270a580bfa0c628",
+     "summary": "base 3"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:04:00Z",
+     "sha": "5a18a960da73bdb233b2907add1503ca3acb8c5c",
+     "summary": "base 4"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:05:00Z",
+     "sha": "e00c83766fabf77fc5de9926ef920c5b70b97303",
+     "summary": "base 5"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:06:00Z",
+     "sha": "ef5d883d20c922d95254d828c75ef95ef41c8c38",
+     "summary": "base 6"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:07:00Z",
+     "sha": "d345e2b7bf35a5c1e3e4d53d8d36b93afc8307f7",
+     "summary": "base 7"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:08:00Z",
+     "sha": "1fda352d54aba1c98db6c865176e1062587558e8",
+     "summary": "base 8"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:09:00Z",
+     "sha": "3fdc67366212a26d0e26c99e513dd4292e9a3b00",
+     "summary": "base 9"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:10:00Z",
+     "sha": "e45de21a1eef756ca40e86e8b32cdde5d25729cf",
+     "summary": "base 10"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:11:00Z",
+     "sha": "9b4b163f5e9abe155bff9693e9f2bd1598d45d6f",
+     "summary": "base 11"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:12:00Z",
+     "sha": "81bae3dd0996032c2521ceef853633a26cc00402",
+     "summary": "base 12"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:13:00Z",
+     "sha": "afaefed8dc060add2e32d5e5c8526c74e83e3439",
+     "summary": "base 13"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:14:00Z",
+     "sha": "f0b3746a016098eeee13c11c2c02e87e19362a47",
+     "summary": "base 14"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:15:00Z",
+     "sha": "9551d6b0b6d25cbe34971cfb4aa5aa32f5267808",
+     "summary": "base 15"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:16:00Z",
+     "sha": "bf9f9d191b8289e5bfdb20cb8915bd687fc48c2b",
+     "summary": "base 16"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:17:00Z",
+     "sha": "db04fddde3683c8f3562eb1ab7aeaf97c97c7544",
+     "summary": "base 17"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:18:00Z",
+     "sha": "071ed594bf847b818feb641820d8377997388419",
+     "summary": "base 18"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:19:00Z",
+     "sha": "b4581208bd96455f7d4289200b4541e0c1c6845a",
+     "summary": "base 19"
+    }
+   ],
+   "earlier": [],
+   "links": [],
+   "reasons": [
+    "its command needs no-such-tool-on-this-runner, which this runner does not have"
+   ],
+   "repository": "owner/repo",
+   "runs": [
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 0,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1002",
+     "run_url": "https://github.com/owner/repo/actions/runs/1002",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 1,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       501.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1003",
+     "run_url": "https://github.com/owner/repo/actions/runs/1003",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 2,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       499.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1004",
+     "run_url": "https://github.com/owner/repo/actions/runs/1004",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 3,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1005",
+     "run_url": "https://github.com/owner/repo/actions/runs/1005",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 4,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.2
+      ],
+      [
+       1,
+       502.0
+      ],
+      [
+       2,
+       91.0
+      ],
+      [
+       3,
+       22.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1006",
+     "run_url": "https://github.com/owner/repo/actions/runs/1006",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 5,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.8
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1007",
+     "run_url": "https://github.com/owner/repo/actions/runs/1007",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 7,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       641.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1009",
+     "run_url": "https://github.com/owner/repo/actions/runs/1009",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 8,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       639.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1010",
+     "run_url": "https://github.com/owner/repo/actions/runs/1010",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 9,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       640.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1011",
+     "run_url": "https://github.com/owner/repo/actions/runs/1011",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 10,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       642.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1012",
+     "run_url": "https://github.com/owner/repo/actions/runs/1012",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 11,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       640.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1013",
+     "run_url": "https://github.com/owner/repo/actions/runs/1013",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 12,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       641.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1014",
+     "run_url": "https://github.com/owner/repo/actions/runs/1014",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 13,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1015",
+     "run_url": "https://github.com/owner/repo/actions/runs/1015",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 14,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       501.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1016",
+     "run_url": "https://github.com/owner/repo/actions/runs/1016",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 15,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       499.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1017",
+     "run_url": "https://github.com/owner/repo/actions/runs/1017",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 16,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1018",
+     "run_url": "https://github.com/owner/repo/actions/runs/1018",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 17,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.2
+      ],
+      [
+       1,
+       502.0
+      ],
+      [
+       2,
+       91.0
+      ],
+      [
+       3,
+       22.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1019",
+     "run_url": "https://github.com/owner/repo/actions/runs/1019",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 18,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.8
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1020",
+     "run_url": "https://github.com/owner/repo/actions/runs/1020",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    }
+   ],
+   "schema_version": 1
+  },
+  "20": {
+   "base_ref": "main",
+   "budgets": [
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_steady:-$(cat values/steady)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "steady",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 100.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_bundle:-$(cat values/bundle)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "bundle",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 1000.0,
+     "timeout_seconds": null,
+     "unit": "bytes"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_coverage:-$(cat values/coverage)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "id": "coverage",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 80.0,
+     "timeout_seconds": null,
+     "unit": "percent"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_limited:-$(cat values/limited)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "limited",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 40.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_shadow:-$(cat values/shadow)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "shadow",
+     "labels": [
+      "provisional"
+     ],
+     "measure": "reported",
+     "threshold": 40.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "no-such-tool-on-this-runner"
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "needs-a-tool",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 100.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    }
+   ],
+   "carried": [],
+   "catalogs": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   ],
+   "commits": [
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:01:00Z",
+     "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "summary": "base 1"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:02:00Z",
+     "sha": "f793fbff876cd7abbf6e021f992f1c1002ef360b",
+     "summary": "base 2"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:03:00Z",
+     "sha": "bf4446526ea4830f5ac4ab4e6270a580bfa0c628",
+     "summary": "base 3"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:04:00Z",
+     "sha": "5a18a960da73bdb233b2907add1503ca3acb8c5c",
+     "summary": "base 4"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:05:00Z",
+     "sha": "e00c83766fabf77fc5de9926ef920c5b70b97303",
+     "summary": "base 5"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:06:00Z",
+     "sha": "ef5d883d20c922d95254d828c75ef95ef41c8c38",
+     "summary": "base 6"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:07:00Z",
+     "sha": "d345e2b7bf35a5c1e3e4d53d8d36b93afc8307f7",
+     "summary": "base 7"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:08:00Z",
+     "sha": "1fda352d54aba1c98db6c865176e1062587558e8",
+     "summary": "base 8"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:09:00Z",
+     "sha": "3fdc67366212a26d0e26c99e513dd4292e9a3b00",
+     "summary": "base 9"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:10:00Z",
+     "sha": "e45de21a1eef756ca40e86e8b32cdde5d25729cf",
+     "summary": "base 10"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:11:00Z",
+     "sha": "9b4b163f5e9abe155bff9693e9f2bd1598d45d6f",
+     "summary": "base 11"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:12:00Z",
+     "sha": "81bae3dd0996032c2521ceef853633a26cc00402",
+     "summary": "base 12"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:13:00Z",
+     "sha": "afaefed8dc060add2e32d5e5c8526c74e83e3439",
+     "summary": "base 13"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:14:00Z",
+     "sha": "f0b3746a016098eeee13c11c2c02e87e19362a47",
+     "summary": "base 14"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:15:00Z",
+     "sha": "9551d6b0b6d25cbe34971cfb4aa5aa32f5267808",
+     "summary": "base 15"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:16:00Z",
+     "sha": "bf9f9d191b8289e5bfdb20cb8915bd687fc48c2b",
+     "summary": "base 16"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:17:00Z",
+     "sha": "db04fddde3683c8f3562eb1ab7aeaf97c97c7544",
+     "summary": "base 17"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:18:00Z",
+     "sha": "071ed594bf847b818feb641820d8377997388419",
+     "summary": "base 18"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:19:00Z",
+     "sha": "b4581208bd96455f7d4289200b4541e0c1c6845a",
+     "summary": "base 19"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:20:00Z",
+     "sha": "cf33721127701ca7d4c2672165bec1ff028be405",
+     "summary": "base 20"
+    }
+   ],
+   "earlier": [],
+   "links": [],
+   "reasons": [
+    "its command needs no-such-tool-on-this-runner, which this runner does not have"
+   ],
+   "repository": "owner/repo",
+   "runs": [
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 0,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1002",
+     "run_url": "https://github.com/owner/repo/actions/runs/1002",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 1,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       501.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1003",
+     "run_url": "https://github.com/owner/repo/actions/runs/1003",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 2,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       499.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1004",
+     "run_url": "https://github.com/owner/repo/actions/runs/1004",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 3,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1005",
+     "run_url": "https://github.com/owner/repo/actions/runs/1005",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 4,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.2
+      ],
+      [
+       1,
+       502.0
+      ],
+      [
+       2,
+       91.0
+      ],
+      [
+       3,
+       22.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1006",
+     "run_url": "https://github.com/owner/repo/actions/runs/1006",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 5,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.8
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1007",
+     "run_url": "https://github.com/owner/repo/actions/runs/1007",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 7,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       641.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1009",
+     "run_url": "https://github.com/owner/repo/actions/runs/1009",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 8,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       639.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1010",
+     "run_url": "https://github.com/owner/repo/actions/runs/1010",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 9,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       640.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1011",
+     "run_url": "https://github.com/owner/repo/actions/runs/1011",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 10,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       642.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1012",
+     "run_url": "https://github.com/owner/repo/actions/runs/1012",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 11,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       640.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1013",
+     "run_url": "https://github.com/owner/repo/actions/runs/1013",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 12,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       641.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1014",
+     "run_url": "https://github.com/owner/repo/actions/runs/1014",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 13,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1015",
+     "run_url": "https://github.com/owner/repo/actions/runs/1015",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 14,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       501.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1016",
+     "run_url": "https://github.com/owner/repo/actions/runs/1016",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 15,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       499.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1017",
+     "run_url": "https://github.com/owner/repo/actions/runs/1017",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 16,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1018",
+     "run_url": "https://github.com/owner/repo/actions/runs/1018",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 17,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.2
+      ],
+      [
+       1,
+       502.0
+      ],
+      [
+       2,
+       91.0
+      ],
+      [
+       3,
+       22.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1019",
+     "run_url": "https://github.com/owner/repo/actions/runs/1019",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 18,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.8
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1020",
+     "run_url": "https://github.com/owner/repo/actions/runs/1020",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 19,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       640.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1021",
+     "run_url": "https://github.com/owner/repo/actions/runs/1021",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    }
+   ],
+   "schema_version": 1
+  },
+  "22": {
+   "base_ref": "main",
+   "budgets": [
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_steady:-$(cat values/steady)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "steady",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 100.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_bundle:-$(cat values/bundle)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "bundle",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 1000.0,
+     "timeout_seconds": null,
+     "unit": "bytes"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_coverage:-$(cat values/coverage)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "min",
+     "file": "budgets.yaml",
+     "id": "coverage",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 80.0,
+     "timeout_seconds": null,
+     "unit": "percent"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_limited:-$(cat values/limited)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "limited",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 40.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "bash",
+      "-c",
+      "echo \"{\\\"value\\\": ${FIGURE_shadow:-$(cat values/shadow)}}\" > \"$ONEBUDGETSPEC_RESULT\""
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "shadow",
+     "labels": [
+      "provisional"
+     ],
+     "measure": "reported",
+     "threshold": 40.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    },
+    {
+     "command": [
+      "no-such-tool-on-this-runner"
+     ],
+     "description": null,
+     "direction": "max",
+     "file": "budgets.yaml",
+     "id": "needs-a-tool",
+     "labels": [],
+     "measure": "reported",
+     "threshold": 100.0,
+     "timeout_seconds": null,
+     "unit": "count"
+    }
+   ],
+   "carried": [],
+   "catalogs": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   ],
+   "commits": [
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:01:00Z",
+     "sha": "8aaf540a8d845806348ed69cb646e8f5786d0d72",
+     "summary": "base 1"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:02:00Z",
+     "sha": "f793fbff876cd7abbf6e021f992f1c1002ef360b",
+     "summary": "base 2"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:03:00Z",
+     "sha": "bf4446526ea4830f5ac4ab4e6270a580bfa0c628",
+     "summary": "base 3"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:04:00Z",
+     "sha": "5a18a960da73bdb233b2907add1503ca3acb8c5c",
+     "summary": "base 4"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:05:00Z",
+     "sha": "e00c83766fabf77fc5de9926ef920c5b70b97303",
+     "summary": "base 5"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:06:00Z",
+     "sha": "ef5d883d20c922d95254d828c75ef95ef41c8c38",
+     "summary": "base 6"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:07:00Z",
+     "sha": "d345e2b7bf35a5c1e3e4d53d8d36b93afc8307f7",
+     "summary": "base 7"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:08:00Z",
+     "sha": "1fda352d54aba1c98db6c865176e1062587558e8",
+     "summary": "base 8"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:09:00Z",
+     "sha": "3fdc67366212a26d0e26c99e513dd4292e9a3b00",
+     "summary": "base 9"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:10:00Z",
+     "sha": "e45de21a1eef756ca40e86e8b32cdde5d25729cf",
+     "summary": "base 10"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:11:00Z",
+     "sha": "9b4b163f5e9abe155bff9693e9f2bd1598d45d6f",
+     "summary": "base 11"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:12:00Z",
+     "sha": "81bae3dd0996032c2521ceef853633a26cc00402",
+     "summary": "base 12"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:13:00Z",
+     "sha": "afaefed8dc060add2e32d5e5c8526c74e83e3439",
+     "summary": "base 13"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:14:00Z",
+     "sha": "f0b3746a016098eeee13c11c2c02e87e19362a47",
+     "summary": "base 14"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:15:00Z",
+     "sha": "9551d6b0b6d25cbe34971cfb4aa5aa32f5267808",
+     "summary": "base 15"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:16:00Z",
+     "sha": "bf9f9d191b8289e5bfdb20cb8915bd687fc48c2b",
+     "summary": "base 16"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:17:00Z",
+     "sha": "db04fddde3683c8f3562eb1ab7aeaf97c97c7544",
+     "summary": "base 17"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:18:00Z",
+     "sha": "071ed594bf847b818feb641820d8377997388419",
+     "summary": "base 18"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:19:00Z",
+     "sha": "b4581208bd96455f7d4289200b4541e0c1c6845a",
+     "summary": "base 19"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:20:00Z",
+     "sha": "cf33721127701ca7d4c2672165bec1ff028be405",
+     "summary": "base 20"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:21:00Z",
+     "sha": "8b3273d84680390aa700fd584c6e4423bede1727",
+     "summary": "base 21"
+    },
+    {
+     "author": "fixture",
+     "committed_at": "2026-10-01T00:22:00Z",
+     "sha": "5b91903d975c4d04b1740f535f2eab5c9aead20b",
+     "summary": "base 22"
+    }
+   ],
+   "earlier": [],
+   "links": [],
+   "reasons": [
+    "its command needs no-such-tool-on-this-runner, which this runner does not have"
+   ],
+   "repository": "owner/repo",
+   "runs": [
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 0,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1002",
+     "run_url": "https://github.com/owner/repo/actions/runs/1002",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 1,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       501.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1003",
+     "run_url": "https://github.com/owner/repo/actions/runs/1003",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 2,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       499.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1004",
+     "run_url": "https://github.com/owner/repo/actions/runs/1004",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 3,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1005",
+     "run_url": "https://github.com/owner/repo/actions/runs/1005",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 4,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.2
+      ],
+      [
+       1,
+       502.0
+      ],
+      [
+       2,
+       91.0
+      ],
+      [
+       3,
+       22.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1006",
+     "run_url": "https://github.com/owner/repo/actions/runs/1006",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 5,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.8
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1007",
+     "run_url": "https://github.com/owner/repo/actions/runs/1007",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 7,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       641.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1009",
+     "run_url": "https://github.com/owner/repo/actions/runs/1009",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 8,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       639.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1010",
+     "run_url": "https://github.com/owner/repo/actions/runs/1010",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 9,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       640.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1011",
+     "run_url": "https://github.com/owner/repo/actions/runs/1011",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 10,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       642.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1012",
+     "run_url": "https://github.com/owner/repo/actions/runs/1012",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 11,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       640.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1013",
+     "run_url": "https://github.com/owner/repo/actions/runs/1013",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 12,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       641.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1014",
+     "run_url": "https://github.com/owner/repo/actions/runs/1014",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 13,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1015",
+     "run_url": "https://github.com/owner/repo/actions/runs/1015",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 14,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       501.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1016",
+     "run_url": "https://github.com/owner/repo/actions/runs/1016",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 15,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       499.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1017",
+     "run_url": "https://github.com/owner/repo/actions/runs/1017",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 16,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       89.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1018",
+     "run_url": "https://github.com/owner/repo/actions/runs/1018",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 17,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.2
+      ],
+      [
+       1,
+       502.0
+      ],
+      [
+       2,
+       91.0
+      ],
+      [
+       3,
+       22.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1019",
+     "run_url": "https://github.com/owner/repo/actions/runs/1019",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 18,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.8
+      ],
+      [
+       1,
+       500.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       51.0
+      ]
+     ],
+     "run_id": "1020",
+     "run_url": "https://github.com/owner/repo/actions/runs/1020",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 19,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.0
+      ],
+      [
+       1,
+       640.0
+      ],
+      [
+       2,
+       90.5
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1021",
+     "run_url": "https://github.com/owner/repo/actions/runs/1021",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 20,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       10.1
+      ],
+      [
+       1,
+       641.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       20.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1022",
+     "run_url": "https://github.com/owner/repo/actions/runs/1022",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "attempt": 1,
+     "catalog": 0,
+     "commit": 21,
+     "completed_at": "WHEN",
+     "results": [
+      [
+       0,
+       9.9
+      ],
+      [
+       1,
+       639.0
+      ],
+      [
+       2,
+       90.0
+      ],
+      [
+       3,
+       21.0
+      ],
+      [
+       4,
+       50.0
+      ]
+     ],
+     "run_id": "1023",
+     "run_url": "https://github.com/owner/repo/actions/runs/1023",
+     "unavailable": [
+      [
+       5,
+       0
+      ]
+     ]
+    }
+   ],
+   "schema_version": 1
+  }
+ }
+}

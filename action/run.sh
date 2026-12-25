@@ -119,7 +119,7 @@ conclude() {
     [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '\nThe final result upload failed: artifact %s-main holds the results without this job'"'"'s own-command verdicts, and this commit is lost from the base history.\n' "$ARTIFACT_NAME" >> "$GITHUB_STEP_SUMMARY"
   fi
   if [ "${HISTORY_UPLOAD:-skipped}" = failure ]; then
-    echo "::warning::the checkpoint upload failed: no checkpoint of this commit is in artifact $HISTORY_ARTIFACT_NAME. The next base push finds one still due and saves it; nothing needs re-running."
+    echo "::warning::the rolling history upload failed: artifact $ROLLING_ARTIFACT holds no entry of this commit. The next base push takes it in from this run's results, and saves any checkpoint still due; nothing needs re-running."
   fi
   [ -f "$exit_file" ] || exit 0
   exit "$(cat "$exit_file")"

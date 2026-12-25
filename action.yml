@@ -28,10 +28,10 @@ inputs:
     default: budget-results
   history-artifact-name:
     description: >-
-      Name of the artifact a base push saves budget-history.json in when a checkpoint is due:
-      once every checkpoints.every base commits (10 by default), or when the base branch has none.
-      Pull requests read their baseline from the newest one and the base pushes after it, and
-      never save one.
+      Name of the artifact earlier releases saved their checkpoints, budget-history.json, in, which
+      is read and never written. Each base push saves the history since the newest checkpoint in the
+      budget-history-rolling artifact, and a new checkpoint there once every checkpoints.every base
+      commits (20 by default). Pull requests read their baseline from both and save neither.
     required: false
     default: budget-history
   collect-only:
@@ -130,13 +130,14 @@ runs:
         name: ${{ inputs.artifact-name }}
         path: ${{ steps.report.outputs.out }}
         if-no-files-found: warn
-    - name: Save the base checkpoint
+    - name: Save the rolling base history
       id: history-upload
-      if: always() && steps.finish.outputs.history-upload == 'true'
+      # The entry carries this run's results, so it is not saved where they are lost.
+      if: always() && steps.finish.outputs.history-upload == 'true' && steps.final-upload.outcome != 'failure'
       continue-on-error: true
       uses: actions/upload-artifact@v4
       with:
-        name: ${{ inputs.history-artifact-name }}
+        name: ${{ steps.finish.outputs.rolling-artifact }}
         path: ${{ steps.report.outputs.history-out }}
         if-no-files-found: warn
     - name: Conclude with the ordinary budget verdict
@@ -146,5 +147,5 @@ runs:
         FINAL_UPLOAD: ${{ steps.final-upload.outcome }}
         HISTORY_UPLOAD: ${{ steps.history-upload.outcome }}
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
-        HISTORY_ARTIFACT_NAME: ${{ inputs.history-artifact-name }}
+        ROLLING_ARTIFACT: ${{ steps.finish.outputs.rolling-artifact }}
       run: bash "$GITHUB_ACTION_PATH/action/run.sh" conclude

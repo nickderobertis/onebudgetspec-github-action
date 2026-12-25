@@ -130,6 +130,7 @@ pub fn wire(command: &mut Command, wiring: &Wiring, phase: &str, deny: bool) {
 }
 
 /// Where a run's proxy lives.
+#[derive(Clone)]
 pub struct Wiring {
     /// The proxy's `gh`.
     pub proxy: PathBuf,

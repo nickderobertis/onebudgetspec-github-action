@@ -152,6 +152,10 @@ class Journey(unittest.TestCase):
         event = event_pull_request(1, head, base, **{k: options.pop(k) for k in ('head_repository', 'draft') if k in options})
         return self.job('pull_request', head, event=event, base_ref='main', **options)
 
+    def checkpointing(self):
+        """The environment under which every base push has a checkpoint due."""
+        return {'JOURNEY_COUNTS': str(self.counts), 'ONEBUDGETSPEC_CHECKPOINTS__EVERY': '1'}
+
     def reset_counts(self):
         self.counts.unlink(missing_ok=True)
 
@@ -388,8 +392,7 @@ class Lifecycle(Journey):
         self.repository.write('budgets.yaml', budgets_yaml([
             ('release-figure', ['bash', 'scripts/figures.sh'], {'labels': ['provisional']}),
         ]))
-        alone = self.base(self.repository.commit('nothing else'), environment={
-            'JOURNEY_COUNTS': str(self.counts), 'ONEBUDGETSPEC_CHECKPOINTS__EVERY': '1'})
+        alone = self.base(self.repository.commit('nothing else'), environment=self.checkpointing())
         self.assertEqual(alone.exit_code, 0, alone.stdout)
         self.assert_no_checkpoint(alone, UNMEASURED)
 
@@ -451,7 +454,7 @@ class Lifecycle(Journey):
         self.assertIn('must match', job.stdout)
 
     def test_an_empty_catalog_reports_success(self):
-        job = self.base(self.repository.commit('no budgets'))
+        job = self.base(self.repository.commit('no budgets'), environment=self.checkpointing())
         self.assertEqual(job.exit_code, 0, job.stdout)
         self.assertEqual(job.saved('comparison-report.json')['rows'], [])
         self.assert_no_checkpoint(job, UNMEASURED)
@@ -876,7 +879,7 @@ class JobLog(Journey):
             ('steady', reported(5, "echo 'not: [a catalog' > budgets.yaml;"), {}),
             ('own-seconds', OWN, {'unit': 'seconds', 'threshold': 120}),
         ]))
-        job = self.base(self.repository.commit('a catalog its first budget breaks'))
+        job = self.base(self.repository.commit('a catalog its first budget breaks'), environment=self.checkpointing())
         self.assertEqual(job.exit_code, 2, job.stdout)
         self.assertIn('ordinary check could not run', job.rows()['own-seconds']['unavailable'])
         log = job.logs[CONCLUDE_STEP]
@@ -1257,10 +1260,10 @@ class Measured(Journey):
         self.assertEqual(self.executed(), ['added-by-the-merge'], 'a figure the merged run holds runs no command')
         self.assertEqual(self.host.count(f'/commits/{merge}/pulls'), 1)
         self.assertEqual(self.host.count(rf'/actions/runs\?per_page=100&head_sha={head}$'), 1)
-        self.assertEqual(self.host.count(r'/actions/artifacts\?name=budget-results&'), 2,
-                         'for the merged run, and for the pushes no checkpoint holds')
-        self.assertEqual(self.host.count(rf'/actions/runs\?per_page=100&head_sha={merge}$'), 1,
-                         'the workflow is looked up once')
+        self.assertEqual(self.host.count(r'/actions/artifacts\?name=budget-results&'), 1,
+                         'for the merged run, and for the pushes no rolling entry carries')
+        self.assertEqual(self.host.count(rf'/actions/runs\?per_page=100&head_sha={merge}$'), 0,
+                         'rolling forward names no workflow')
         entry = self.run_of(job)
         self.assertEqual(entry['head_sha'], merge)
         results = {result['id']: result for result in entry['results']['results']}
@@ -1307,8 +1310,8 @@ class Measured(Journey):
         self.assertIn('tool-only-a-test-job-has', expired.rows()['test-only']['unavailable'])
         self.assertEqual(self.host.count('/actions/artifacts/[0-9]+/zip'), 0, 'no archive of the merged run')
         self.assertEqual(self.host.count(f'/commits/{merge}/pulls'), 1)
-        self.assertEqual(self.host.count(rf'/actions/artifacts\?name={name}&'), 2,
-                         'for the merged run, and for the pushes no checkpoint holds')
+        self.assertEqual(self.host.count(rf'/actions/artifacts\?name={name}&'), 1,
+                         'for the merged run, and for the pushes no rolling entry carries')
 
         # No run of it left such an artifact: stops at the listing, in 3 requests.
         self.host.artifacts[str(run_id)] = []
@@ -1346,6 +1349,7 @@ class Measured(Journey):
             (zipped({'report.md': 'no results here'}), 'no budget-run.json'),
             (zipped({'budget-run.json': 'not json'}), 'budget-run.json is not a readable saved run'),
             (zipped({'budget-run.json': json.dumps({'results': []})}), 'budget-run.json is not a readable saved run'),
+            (zipped({'budget-run.json': json.dumps({**run, 'head_sha': merge})}), f'measured {merge}, not pull request #1\'s last head'),
         ]:
             self.host.attach(run_id, 'budget-results', archive)
             job = self.base(merge)
@@ -1503,7 +1507,7 @@ class History(Journey):
         failed = self.base()
         self.assertEqual(failed.exit_code, 0, failed.stdout)
         self.assertEqual(failed.outcomes['main-upload'], 'failure')
-        self.assertNotIn('history-upload', failed.outcomes, 'no checkpoint is due')
+        self.assertNotIn('history-upload', failed.outcomes, 'no entry carries results that are lost')
         self.assertIsNone(self.host.artifact_files(failed.run_id))
         self.assertIn('the previous artifact stays intact', failed.markdown())
         self.assertIsNotNone(self.host.artifact_files(first.run_id))
@@ -1578,12 +1582,12 @@ class History(Journey):
         self.assertGreater(own['actual'], 0)
         self.assertEqual(sorted(row['id'] for row in self.run_of(first)['unavailable']),
                          ['needs-a-tool', 'needs-predecessor'])
-        self.assertIn('checkpoint saved in budget-history.json: the base branch had none', first.markdown())
+        self.assert_no_checkpoint(first, 'one is due in 19 more base commit(s), as checkpoints.every is 20')
 
         # The next push carries it forward, and a rerun replaces its own entry.
         second = self.base()
         self.assertEqual(harness.held(self.history_after(second)), [first.sha, second.sha])
-        self.assert_no_checkpoint(second, 'one is due in 9 more base commit(s)')
+        self.assert_no_checkpoint(second, 'one is due in 18 more base commit(s)')
         rerun = self.base(second.sha, run_id=second.run_id, attempt=2)
         history = self.history_after(rerun)
         self.assertEqual(harness.held(history), [first.sha, second.sha])
@@ -1604,7 +1608,7 @@ class History(Journey):
         self.repository.write('budgets.yaml', budgets_yaml([
             ('needs-a-tool', ['no-such-tool-on-this-runner', '--measure'], {}),
         ]))
-        nothing = self.base(self.repository.commit('catalog'))
+        nothing = self.base(self.repository.commit('catalog'), environment=self.checkpointing())
         self.assertEqual(nothing.exit_code, 0, nothing.stdout)
         self.assertIsNotNone(self.host.artifact_files(nothing.run_id))
         self.assert_no_checkpoint(nothing, UNMEASURED)
@@ -1612,28 +1616,28 @@ class History(Journey):
         # An own command that fails measures nothing either, enforced or report-only.
         unreadable = [*OWN[:2], '--metric', 'no-such-metric', *OWN[4:]]
         self.only_own_measures_catalog(own=unreadable)
-        enforced = self.base(self.repository.commit('an enforced own command that errors'))
+        enforced = self.base(self.repository.commit('an enforced own command that errors'), environment=self.checkpointing())
         self.assertEqual(enforced.exit_code, 3, enforced.stdout)
         self.assertEqual(enforced.outcomes['final-upload'], 'success')
         self.assertEqual(enforced.rows()['job-seconds']['verdict'], 'error')
         self.assert_no_checkpoint(enforced, UNMEASURED)
 
         self.only_own_measures_catalog(own=unreadable, labels=['provisional'])
-        shadow = self.base(self.repository.commit('a report-only own command that fails'))
+        shadow = self.base(self.repository.commit('a report-only own command that fails'), environment=self.checkpointing())
         self.assertEqual(shadow.exit_code, 0, shadow.stdout)
         self.assertIn('report-only measurement failed', shadow.rows()['job-seconds']['unavailable'])
         self.assert_no_checkpoint(shadow, UNMEASURED)
 
         # An errored row with no figure beside it is not a measurement in the report phase either.
         self.repository.write('budgets.yaml', budgets_yaml([('broken', ['bash', '-c', f'{COUNT} exit 9'], {})]))
-        broken = self.base(self.repository.commit('a command that errors'))
+        broken = self.base(self.repository.commit('a command that errors'), environment=self.checkpointing())
         self.assertEqual(broken.exit_code, 3, broken.stdout)
         self.assert_no_checkpoint(broken, UNMEASURED)
 
         # The checkpoint stayed due, so the push that measures again saves it, and holds its figure alone.
         self.only_own_measures_catalog()
-        again = self.base(self.repository.commit('measures again'))
-        saved = json.loads(self.host.artifact_files(again.run_id, 'budget-history')['budget-history.json'])
+        again = self.base(self.repository.commit('measures again'), environment=self.checkpointing())
+        saved = json.loads(self.host.artifact_files(again.run_id, 'budget-history-rolling')['budget-history.json'])
         measured = [sha for sha, run in zip(harness.held(saved), saved['runs'])
                     if any(figure is not None for _, figure, *_ in run['results'])]
         self.assertEqual(measured, [again.sha])
@@ -1663,7 +1667,7 @@ class History(Journey):
         job = self.base()
         self.assertEqual(job.exit_code, 0, job.stdout)
         self.assertEqual(self.host.transferred('artifact-service'), 7,
-                         'three uploads, the first checkpoint among them, and the real client retry')
+                         'three uploads, the rolling entry among them, and the real client retry')
         metric = job.saved('report-job.json')['metrics']['report-github-api-requests-per-run']
         self.assertEqual(metric['value'], self.host.count(''))
 
@@ -1848,21 +1852,24 @@ class History(Journey):
         routed = {'ONEVCS_GH': str(harness.ROUTE_API_ORIGIN), 'JOURNEY_COUNTS': str(self.counts)}
         job = self.base(environment=routed)
         self.assertEqual(job.exit_code, 0, job.stdout)
-        # The plugin reads one page of the results, which misses this push's own commit, then further
-        # ones to the listing's end. Holding fewer than 200 commits, the push then lists them for older
-        # files, over its two pages too.
-        self.assertEqual(self.host.count(r'/artifacts\?name=budget-history&'), 1, self.host.requests)
-        self.assertEqual(self.host.count(r'/artifacts\?name=budget-results&'), 5, self.host.requests)
+        # The push before listed no results, so this one lists them over both pages, to their end.
+        self.assertEqual(self.host.count(r'/artifacts\?name=budget-history-rolling&'), 1, self.host.requests)
+        self.assertEqual(self.host.count(r'/artifacts\?name=budget-history&'), 0, self.host.requests)
+        self.assertEqual(self.host.count(r'/artifacts\?name=budget-results&'), 2, self.host.requests)
         metric = job.saved('report-job.json')['metrics'][API_METRIC]
         self.assertEqual(metric['value'], self.host.count(''))
-        # Beyond the plugin's cost: the merged-run lookup finding no pull request, and the listing.
-        self.assertIn('archive=8 (history QueryCost 5, the rest merged-run reads and retries)', metric['detail'])
+        # Beyond the rolling read's cost: the merged-run lookup finding no pull request.
+        self.assertIn('archive=5 (history QueryCost 4, the rest merged-run reads and retries)', metric['detail'])
         # Provenance held across the pages: the unrelated artifact on the first was never read.
         self.assertEqual(self.host.count('/artifacts/999/'), 0)
         self.host.artifact_pages, paged = None, self.host.artifact_pages
         self.assertEqual(harness.held(self.history_after(job)), [first.sha, job.sha])
         self.host.artifact_pages = paged
-        # A later page that fails: the baseline is unavailable, its request still counted.
+        # A later page that fails, the newest entry listed before lying on it: the baseline is
+        # unavailable, its request still counted.
+        newer = {**unrelated, 'id': 9999}
+        self.host.artifact_pages = lambda listed: ([[newer], [unrelated, *listed]] if listed[0]['name'] == 'budget-results'
+                                                   else [listed])
         self.host.refuse.append({'path': '&page=2$', 'status': 500, 'times': 5})
         self.host.clear_requests()
         failed = self.base(environment=routed)
@@ -1890,6 +1897,25 @@ class History(Journey):
         run = self.run_of(job)
         return {'schema_version': 1, 'repository': run['repository'], 'base_ref': run['base_ref'], 'runs': [run]}
 
+    def refused_to(self, sha, reason):
+        """A pull request on base commit `sha` is compared with nothing, and says why."""
+        self.repository.git('checkout', '--quiet', '-B', 'feature', sha)
+        job = self.pull_request(self.repository.commit('a change'), sha)
+        self.repository.git('checkout', '--quiet', 'main')
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        self.assertEqual(job.saved('comparison-input.json')['baseline'], [])
+        self.assertIn(reason, job.markdown())
+        self.assertNotIn('77001', job.markdown())
+
+    def restarted(self):
+        """The next base push, whose history holds none of what came before it."""
+        job = self.base()
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        self.assertIn('no baseline yet', job.markdown())
+        self.assertNotIn('77001', job.markdown())
+        self.assertEqual(harness.held(self.history_after(job)), [job.sha])
+        return job
+
     def test_provenance_and_retention_failures_leave_no_history_with_a_reason(self):
         self.catalog_one()
         first = self.base(self.repository.commit('catalog'))
@@ -1900,35 +1926,36 @@ class History(Journey):
             run['repository'] = 'other/repo'
         self.host.artifacts[str(first.run_id)] = []
         self.host.attach(first.run_id, 'budget-results', zipped({'rolling-history.json': json.dumps(document)}))
+        self.refused_to(first.sha, 'names other/repo')
+        # The next base push is compared with nothing either, and saves its results alone.
+        broken = self.base()
+        self.assertEqual(broken.exit_code, 0, broken.stdout)
+        self.assertIn('baseline unavailable', broken.markdown())
+        self.assertEqual(broken.saved('comparison-input.json')['baseline'], [])
+        self.assert_no_checkpoint(broken, 'the base history was not read')
+        self.assertIsNone(self.host.artifact_files(broken.run_id, 'budget-history-rolling'))
+        # The one after it starts the history again from those.
         job = self.base()
-        self.assertEqual(job.exit_code, 0, job.stdout)
-        self.assertIn('names other/repo', job.markdown())
-        self.assert_no_checkpoint(job, 'the base history was not read')
+        self.assertEqual(harness.held(self.history_after(job)), [broken.sha, job.sha])
+        self.host.artifacts[str(broken.run_id)] = []
         # A file that does not end at its own run's head is refused whole too.
         document = self.rolling_file(job)
         document['runs'][-1]['attempt'] = 9
+        self.host.artifacts[str(first.run_id)] = []
         self.host.artifacts[str(job.run_id)] = []
         self.host.attach(job.run_id, 'budget-results', zipped({'rolling-history.json': json.dumps(document)}))
-        job = self.base()
-        self.assert_no_checkpoint(job, 'the base history was not read')
-        self.assertIn('not this run', job.markdown())
+        self.refused_to(job.sha, 'not this run')
         # Wrong branch and wrong workflow runs are ignored: the host lists them, onevcs refuses them.
         self.host.add_run(77001, job.sha, branch='other')
         self.host.add_run(77002, job.sha, workflow=7)
         self.host.add_run(77003, job.sha, event='pull_request')
         self.host.attach(77001, 'budget-results', zipped({'rolling-history.json': json.dumps(document)}))
-        # Expired artifacts are disclosed.
+        # Expired artifacts are disclosed, and the next push's history starts again without them.
         self.host.expire(job.run_id)
-        job = self.base()
-        self.assert_no_checkpoint(job, 'the base history was not read')
-        self.assertIn('has expired', job.markdown())
-        self.assertNotIn('77001', job.markdown())
-        # With the other repository's file gone too, the next push saves the first checkpoint, that
-        # push's own results in it.
-        self.host.artifacts[str(first.run_id)] = []
-        after = self.base()
-        saved = json.loads(self.host.artifact_files(after.run_id, 'budget-history')['budget-history.json'])
-        self.assertEqual(harness.held(saved)[-2:], [job.sha, after.sha])
+        self.refused_to(job.sha, 'has expired')
+        after = self.restarted()
+        following = self.base()
+        self.assertEqual(harness.held(self.history_after(following)), [after.sha, following.sha])
 
     def test_a_pull_request_with_a_partial_checkout_reports_why(self):
         self.catalog_one()
@@ -2165,6 +2192,8 @@ class DirectTool(Journey):
                 (json.dumps({'schema_version': 2}), 'schema_version'),
                 (json.dumps({'schema_version': 1, 'labels': ['other'], 'metrics': {}}), 'not labelled ci-report'),
                 (json.dumps({'schema_version': 1, 'labels': ['ci-report'], 'metrics': {}}), 'no finite metric'),
+                (json.dumps({'schema_version': 1, 'labels': ['ci-report'], 'metrics': {
+                    'report-github-api-requests-per-run': {'unavailable': 'gh gave no record'}}}), 'is unavailable: gh gave no record'),
             ]:
                 path.write_text(document)
                 answer = harness.bounded_run(read, capture_output=True, text=True, check=False, env=clean_environment())
@@ -2212,7 +2241,7 @@ class Degraded(Journey):
             rows = {row['id']: row for row in report['rows']}
             self.assertIn('ordinary check could not run', rows['own-seconds']['unavailable'])
             self.assertEqual(rows['steady']['verdict'], 'within', 'the first phase saw real results')
-            self.assertIn('not installed', json.dumps(report['diagnostics']), 'the plugin is missing here too')
+            self.assertIn('no GitHub credential', json.dumps(report['diagnostics']), 'a base push asks the host itself')
 
     def test_a_core_exiting_zero_with_no_report_is_never_a_success(self):
         self.repository.write('budgets.yaml', budgets_yaml([('steady', reported(5), {})]))
@@ -2294,6 +2323,9 @@ class Degraded(Journey):
             # No way to name the workflow, and no base branch at all.
             unnamed = self.direct(directory, '--base-ref', 'main', '--run-id', 'local', '--out', out)
             self.assertIn('names the workflow', unnamed.stdout)
+            unrecorded = self.direct(directory, '--base-ref', 'main', '--run-id', '99', '--out', out, environment={
+                'GH_TOKEN': 'real-token', **harness.real_gh_environment(self.host.url, out)})
+            self.assertIn(f'the host records no run 99 at {head}', unrecorded.stdout)
             read_only = self.direct(directory, '--read-only-reason', 'because', '--out', out)
             self.assertIn('this run names no base branch', read_only.stdout)
             self.assertIn('read-only run, no comment posted: because', read_only.stdout)
@@ -2318,6 +2350,25 @@ class Degraded(Journey):
             answer = self.direct(tools, '--out', str(rolling))
             self.assertEqual(answer.returncode, 1)
             self.assertIn('cannot reset', answer.stderr)
+            # State an earlier run left that cannot be cleared would pass its answers and requests off as this run's.
+            for name, blocks in (('rolling', Path.touch), ('rest.jsonl', Path.mkdir)):
+                stale = Path(directory) / f'stale-{name}'
+                (stale / '.state').mkdir(parents=True)
+                blocks(stale / '.state' / name)
+                answer = self.direct(tools, '--out', str(stale))
+                self.assertEqual(answer.returncode, 1)
+                self.assertRegex(answer.stderr, f'cannot reset .*{name}.*choose a writable --out')
+            job_log = Path(directory) / 'job-log'
+            (job_log / 'verdict.txt').mkdir(parents=True)
+            for log, reason in ((blocked / 'log', 'cannot create .*choose a writable --job-log'),
+                                (job_log, 'cannot reset .*verdict.txt.*choose a writable --job-log')):
+                answer = self.direct(tools, '--out', str(Path(directory) / 'logged'), '--job-log', str(log))
+                self.assertEqual(answer.returncode, 1, answer.stderr)
+                self.assertRegex(answer.stderr, reason)
+            telemetry = Path(directory) / 'telemetry'
+            (telemetry / 'report-job.json').mkdir(parents=True)
+            answer = self.direct(tools, '--out', str(telemetry))
+            self.assertIn('choose a writable file', answer.stderr)
             markdown = Path(directory) / 'markdown'
             (markdown / 'report.md').mkdir(parents=True)
             answer = self.direct(tools, '--out', str(markdown))
@@ -2356,7 +2407,7 @@ class Degraded(Journey):
             self.assertEqual(finish.returncode, 1)
             self.assertIn('cannot read', finish.stderr)
 
-    def test_a_finish_with_an_unreadable_checkpoint_decision_refuses_it(self):
+    def test_a_finish_with_an_unreadable_history_decision_refuses_it(self):
         self.repository.write('budgets.yaml', budgets_yaml([('steady', reported(5), {})]))
         tools, _ = self.tools()
         with tempfile.TemporaryDirectory() as directory:
@@ -2369,14 +2420,41 @@ class Degraded(Journey):
             (out / 'budget-run.json').write_text('{}')
             continuation_path = out / '.state/continuation.json'
             continuation = json.loads(continuation_path.read_text())
-            self.assertEqual(continuation['checkpoint'], {'checkpoint': 'first'})
-            for bad in ({'checkpoint': 'nonsense'}, None):
-                # llmlint: ignore[tests_mirror_real_usage] no command writes a bad decision, since report only saves those it can parse, so rewriting the file is the only way to prove finish refuses one instead of skipping a due checkpoint.
-                continuation_path.write_text(json.dumps({**continuation, 'checkpoint': bad}))
+            self.assertEqual(continuation['history_save'], {'save': 'checkpoint'})
+            for bad in ({'save': 'nonsense'}, None):
+                # llmlint: ignore[tests_mirror_real_usage] no command writes a bad decision, since report only saves those it can parse, so rewriting the file is the only way to prove finish refuses one instead of saving no history.
+                continuation_path.write_text(json.dumps({**continuation, 'history_save': bad}))
                 finish = harness.bounded_run([str(tools / 'onebudgetspec-github-action'), 'finish', '--out', directory],
                                              cwd=self.repository.path, capture_output=True, text=True, check=False, env=clean_environment())
                 self.assertEqual(finish.returncode, 1, finish.stderr)
-                self.assertIn('checkpoint decision', finish.stderr)
+                self.assertIn('history decision', finish.stderr)
+
+    def test_a_finish_that_lost_what_the_report_read_saves_the_results_and_no_history(self):
+        self.repository.write('budgets.yaml', budgets_yaml([('steady', reported(5), {})]))
+
+        def runs_out_of_disk(answers):
+            answers.write_bytes(answers.read_bytes()[:-1])
+
+        def loses_the_directory(answers):
+            shutil.rmtree(answers.parent)
+            answers.parent.write_text('')
+        for damage, reason in ((runs_out_of_disk, 'is not JSON'), (loses_the_directory, 'choose a writable --out')):
+            with self.subTest(reason), tempfile.TemporaryDirectory() as directory:
+                tools, _ = self.tools()
+                host = {'GH_TOKEN': 'real-token', **harness.real_gh_environment(self.host.url, directory)}
+                out, history = Path(directory) / 'out', Path(directory) / 'history'
+                phased = self.direct(tools, '--base-ref', 'main', '--mode', 'base', '--out', str(out), '--history-out',
+                                     str(history), '--phased', environment=host)
+                self.assertEqual(phased.returncode, 0, phased.stderr)
+                # llmlint: ignore[tests_mirror_real_usage] no command damages what the report step kept, so only the journey can stand in for the disk that did; the report before it and the finish after it stay real.
+                damage(out / '.state/rolling/answers.json')
+                finish = harness.bounded_run(
+                    [str(tools / 'onebudgetspec-github-action'), 'finish', '--out', str(out), '--main-upload', 'success'],
+                    cwd=self.repository.path, capture_output=True, text=True, check=False, env={**clean_environment(), **host})
+                self.assertEqual(finish.returncode, 0, finish.stderr)
+                self.assertIn('history-upload=false', finish.stdout)
+                self.assertRegex((out / 'report.md').read_text(), f'no checkpoint saved: .*{reason}')
+                self.assertEqual(list(history.iterdir()), [])
 
     def test_an_action_step_that_cannot_write_is_diagnostic_not_a_failed_job(self):
         self.repository.write('budgets.yaml', budgets_yaml([('steady', reported(500), {})]))
@@ -2595,7 +2673,7 @@ class Compatibility(unittest.TestCase):
         self.assertEqual({budget: pushed.rows()[budget]['current'] for budget in figures}, figures, pushed.markdown())
         self.assertIn(f"{len(figures)} rows are the figures of merged pull request #1's run 1010", pushed.markdown())
         # That push carries v0.2.0's history forward, in the first checkpoint.
-        saved = json.loads(host.artifact_files(1011, 'budget-history')['budget-history.json'])
+        saved = json.loads(host.artifact_files(1011, 'budget-history-rolling')['budget-history.json'])
         self.assertEqual(harness.held(saved), commits[1:fixture_repository.BASE_PUSHES + 1] + [merge])
 
 
