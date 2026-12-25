@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0](https://github.com/nickderobertis/onebudgetspec-github-action/compare/v0.6.0...v1.0.0) - 2026-12-25
+
+### Added
+
+- release v1 with a moving v1 tag, each base push rolling its history update forward ([#55](https://github.com/nickderobertis/onebudgetspec-github-action/pull/55))
+
 ## [0.6.0](https://github.com/nickderobertis/onebudgetspec-github-action/compare/v0.5.0...v0.6.0) - 2026-12-24
 
 ### Added
