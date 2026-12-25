@@ -12,6 +12,10 @@ plugin, with
 
     SCAFFOLD_BINARY=<the release archive's driver> \\
       uv run --no-project --with pyyaml python checkpoint_fixture.py <checkout> fixtures/v0.5.0
+
+`Line` is a longer base branch of pushes alone, and `fixtures/v0.6.0` what the released v0.6.0 action's
+pushes over it left a reader, frozen alike: made once, the same way, from a checkout of that tag with
+`line` as a third argument.
 """
 import copy
 import datetime
@@ -24,7 +28,7 @@ import sys
 COMMITS = 13
 CANCELLED = 5
 FIRST_RUN = 1001
-RESULTS, HISTORY = 'budget-results', 'budget-history'
+RESULTS, HISTORY, ROLLING = 'budget-results', 'budget-history', 'budget-history-rolling'
 PACK, UPDATE, RUN = 'budget-history.json', 'history-update.json', 'budget-run.json'
 INPUTS = {'token': 'real-token', 'enforcement-exclude-labels': 'provisional'}
 # Each budget's figure at base commits 1 to 13. `bundle` steps up at the 7th and stays there.
@@ -51,11 +55,17 @@ PULLS = {
 STEPS = [step for commit in range(1, COMMITS + 1)
          for step in (commit, *(name for name, (base, _) in PULLS.items() if base == commit))]
 RUN_IDS = {step: FIRST_RUN + index for index, step in enumerate(STEPS)}
-# The re-run of base commit 11's job, the one a checkpoint is saved at under the defaults.
+# The re-run of base commit 11's job, the one v0.5.0's re-run was captured at. `EVERY` spaces checkpoints so
+# that one is saved there.
 RERUN = 11
+EVERY = {'ONEBUDGETSPEC_CHECKPOINTS__EVERY': str(RERUN)}
 RERUN_FIGURE = {'FIGURE_steady': '11'}
 # The last base commit of the history v0.5.0 saved that this release continues from.
 CONTINUED = 12
+# `Line`'s base commits, the one whose job saved nothing, and those its history is read at.
+LINE = 22
+SILENT = 7
+READ_AT = (11, 19, 20, LINE)
 
 
 def catalog(harness):
@@ -112,6 +122,41 @@ class Branch:
         return clone
 
 
+class Line(Branch):
+    """`LINE` base commits with no pull request among them, each hashing alike wherever it is made."""
+
+    def __init__(self, harness):
+        self.harness, self.repository = harness, harness.Repository()
+        self.commits, self.heads, self.made = [], {}, 0
+        self.repository.write('budgets.yaml', catalog(harness))
+        for number in range(1, LINE + 1):
+            self.commits.append(self.commit(f'base {number}', self.figures(number)))
+
+    @staticmethod
+    def figures(number):
+        return {budget: values[(number - 1) % len(values)] for budget, values in FIGURES.items()}
+
+    def replace_after(self, number, pushed):
+        """A force push: `pushed` other commits in place of every one after base commit `number`."""
+        self.repository.git('checkout', '--quiet', '-B', 'main', self.commits[number - 1])
+        self.commits = self.commits[:number] + [self.commit(f'replaced {number + index}', self.figures(number + index))
+                                                for index in range(1, pushed + 1)]
+
+    def push(self, host, number, environment=None, run_id=None):
+        """The job of base commit `number`, or for `SILENT` only the run that left nothing."""
+        sha, run_id = self.commits[number - 1], run_id or FIRST_RUN + number
+        host.repository = self.repository
+        if number == SILENT:
+            host.add_run(run_id, sha, minute=number)
+            return None
+        self.repository.git('checkout', '--quiet', '-B', 'main', sha)
+        job = self.harness.Job(host, self.repository, 'push', sha, run_id=run_id, inputs=INPUTS, environment=environment)
+        try:
+            return Step(job.run())
+        finally:
+            job.close()
+
+
 class Step:
     """What one job left: its exit, logs, files, and the artifacts its run uploaded."""
 
@@ -125,9 +170,14 @@ class Step:
 
     @property
     def pack(self):
-        """The compact history it saved, or None."""
-        files = self.artifacts.get(HISTORY)
-        return files and json.loads(files[PACK])
+        """The compact history it saved, or None; earlier releases saved it in an artifact of its own."""
+        files = self.artifacts.get(ROLLING) or self.artifacts.get(HISTORY) or {}
+        return json.loads(files[PACK]) if PACK in files else None
+
+    @property
+    def rolling(self):
+        """The update its rolling entry holds."""
+        return json.loads(self.artifacts[ROLLING][UPDATE])
 
     @property
     def update(self):
@@ -243,5 +293,24 @@ def capture(checkout, destination):
         (destination / name).write_bytes(saved[name])
 
 
+def capture_line(checkout, destination):
+    """Record what a release's pushes over `Line` left a reader under `destination`."""
+    sys.path.insert(0, str(Path(checkout) / 'tests/action-harness'))
+    import harness
+    host, line, reads = harness.Host(), Line(harness), {}
+    try:
+        for number in range(1, LINE + 1):
+            line.push(host, number)
+            if number in READ_AT:
+                reads[number] = timeless(json.loads(harness.base_history(host, line.repository, line.commits[number - 1])[0]))
+    finally:
+        host.close()
+        line.repository.close()
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / 'line-reference.json').write_text(
+        json.dumps({'commits': line.commits, 'reads': reads}, indent=1, sort_keys=True) + '\n')
+
+
 if __name__ == '__main__':
-    capture(*sys.argv[1:])
+    (capture_line if sys.argv[3:] == ['line'] else capture)(*sys.argv[1:3])

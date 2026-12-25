@@ -32,6 +32,11 @@ fn local(text: &str) -> Option<onevcs::Sha> {
         .map(|commit| commit.id)
 }
 
+/// Whether the checkout holds only part of its history.
+pub fn is_shallow() -> Result<bool, String> {
+    history::is_shallow(Path::new(HERE)).map_err(|error| error.to_string())
+}
+
 /// When `sha` was committed: its committer time, not its author's.
 pub fn committed_at(sha: &str) -> Result<DateTime<Utc>, String> {
     let commit = history::commit(Path::new(HERE), sha)

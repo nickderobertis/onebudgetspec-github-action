@@ -46,11 +46,16 @@ pub mod file {
     pub const MARKDOWN: &str = "report.md";
     /// The 20-commit `RollingHistory` earlier releases saved, which is read and never written.
     pub const ROLLING: &str = onebudgetspec_core::history::ROLLING_FILE;
-    /// The runs a base push filled in of missing base commits, a `HistoryUpdate`.
+    /// A `HistoryUpdate`: beside the results, the runs a base push filled in of missing base commits;
+    /// in its rolling entry, every base commit since the newest checkpoint.
     pub const UPDATE: &str = onebudgetspec_core::history::UPDATE_FILE;
-    /// A base push's checkpoint, the compact history, alone in its own artifact.
+    /// A checkpoint, the compact history, in the rolling entry of the push that saved it.
     pub const PACK: &str = onebudgetspec_core::history::PACK_FILE;
-    /// The base history file the plugin read for this run, in the state directory.
+    /// A base push's own directory, in the state directory, of what it read of the rolling history.
+    pub const ROLLING_READS: &str = "rolling";
+    /// There, what the host answered.
+    pub const ANSWERS: &str = "answers.json";
+    /// The base history this run was compared with, in the state directory.
     pub const PRIOR: &str = "prior-history.json";
     /// The job's own telemetry.
     pub const TELEMETRY: &str = "report-job.json";

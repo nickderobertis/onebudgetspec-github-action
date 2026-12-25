@@ -12,6 +12,7 @@ mod job_log;
 mod merged;
 mod proxy;
 mod report;
+mod rolling;
 mod rows;
 mod saved;
 mod settings;

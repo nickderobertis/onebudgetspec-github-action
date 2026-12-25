@@ -3,20 +3,22 @@
 //! and the completed results save.
 use std::collections::BTreeSet;
 use std::io::Write;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use onebudgetspec_core::comparison::{BudgetRun, ComparisonReport};
-use onebudgetspec_core::history::{Commit, HistoryUpdate};
+use onebudgetspec_core::history::{Commit, HistoryUpdate, ROLLING_ARTIFACT};
 use onebudgetspec_core::measured::{self, MeasuredComparison, MeasuredRun};
 use serde_json::Value;
 
 use crate::catalog;
 use crate::cli::FinishArgs;
-use crate::history::{self, Checkpoint, Prior};
+use crate::history::{self, Onto, Prior, Saving};
 use crate::job_log::JobLog;
 use crate::proxy;
 use crate::report;
+use crate::rolling::{Artifacts, Rolling};
 use crate::rows;
 use crate::state::{self, Destination, Failure, Phases, file};
 use crate::telemetry::{self, Metric};
@@ -74,14 +76,13 @@ fn saved_document<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Fail
 }
 
 /// Stop the timer, save the telemetry, run the own commands, post the one comment and save the
-/// completed verdicts, a base push's checkpoint where one is due, and the verdict for the job log
-/// when there is one.
+/// completed verdicts, a base push's history, and the verdict for the job log when there is one.
 pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<ExitCode, Failure> {
     let stopped_at = report::now();
     let state_directory = state::state_directory(out);
     let mut continuation = state::read_json(&state_directory.join(file::CONTINUATION))?;
-    let checkpoint = (continuation["base"] == true)
-        .then(|| Checkpoint::from_continuation(&continuation))
+    let saving = (continuation["base"] == true)
+        .then(|| Saving::from_continuation(&continuation))
         .transpose()?;
     let wiring = report::wiring(&state_directory)?;
     // The comparison's copy has no omitted budgets; this one, which is saved, keeps them.
@@ -128,11 +129,14 @@ pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<E
     };
     let unchecked = unchecked(&continuation).or(own_unchecked);
     let mut notes: Vec<String> = strings(&continuation["settings_line"]);
-    let checkpoint_saved = checkpoint.is_some_and(|checkpoint| {
-        settle_checkpoint(
+    let lost = phased && !changed && main_upload != "success";
+    let saving = saving.map(|saving| if lost { Saving::Unsaved } else { saving });
+    let history_saved = saving.is_some_and(|saving| {
+        settle_history(
             out,
-            (&continuation, &checkpoint),
-            (prior.as_ref().map(|(_, prior)| prior), &current, &commits),
+            (&continuation, &saving),
+            (&wiring, prior.as_ref().map(|(_, prior)| prior)),
+            (&current, &commits),
             unchecked.is_none(),
             (&mut diagnostics, &mut notes),
         )
@@ -170,11 +174,18 @@ pub fn complete(out: &Path, main_upload: &str, log: Option<&JobLog>) -> Result<E
         continuation["collect_only"] == true,
     )?;
     if phased {
-        let uploads = format!("final-upload={changed}\nhistory-upload={checkpoint_saved}");
-        writeln!(std::io::stdout().lock(), "{uploads}")
-            .map_err(|error| Failure::output(format!("output failed: {error}")))?;
+        say_uploads(changed, history_saved)?;
     }
     Ok(ExitCode::from(u8::try_from(exit_status).unwrap_or(1)))
+}
+
+/// Name for the action's output file what is left to upload.
+fn say_uploads(results: bool, history: bool) -> Result<(), Failure> {
+    let uploads = format!(
+        "final-upload={results}\nhistory-upload={history}\nrolling-artifact={ROLLING_ARTIFACT}"
+    );
+    writeln!(std::io::stdout().lock(), "{uploads}")
+        .map_err(|error| Failure::output(format!("output failed: {error}")))
 }
 
 /// Save the verdict for the job log and answer the job's exit: an enforced check that could not
@@ -206,87 +217,206 @@ fn verdict(
 /// Why a collect-only job's exit is 0 whatever its rows say, under the verdict they give.
 const COLLECT_ONLY_NOTE: &str = "collect-only: this job ran no budget command and no budget fails it; each verdict above is the one its own job saved";
 
-/// Save a base push's checkpoint where one is due, and say in the report and the job log whether it
-/// did, or why not. Answers whether a file was saved.
-fn settle_checkpoint(
+/// Whether a push's run is fit to be a checkpoint's newest: its enforced check ran, and it holds a
+/// figure.
+enum Fitness {
+    Fit,
+    /// Why not.
+    Unfit(&'static str),
+}
+
+impl Fitness {
+    fn of(current: &MeasuredRun, checked: bool) -> Self {
+        if !checked {
+            Self::Unfit("this run's enforced check could not run")
+        } else if !report::measured(&current.run) {
+            Self::Unfit("this run completed no measurement")
+        } else {
+            Self::Fit
+        }
+    }
+}
+
+/// What became of a base push's history.
+struct Settled {
+    /// Whether there is anything to upload.
+    saved: bool,
+    /// Whether it holds a checkpoint, and why or why not.
+    line: String,
+    /// What was left out for size or put off.
+    left_out: Vec<String>,
+}
+
+impl Settled {
+    fn nothing(reason: &str) -> Self {
+        Self {
+            saved: false,
+            line: format!("no checkpoint saved: {reason}"),
+            left_out: Vec::new(),
+        }
+    }
+}
+
+/// Save a base push's history where `--history-out` names, and say in the report and the job log
+/// whether a checkpoint is in it, or why not. Answers whether anything was saved.
+fn settle_history(
     out: &Path,
-    (continuation, checkpoint): (&Value, &Checkpoint),
-    history: (Option<&Prior>, &MeasuredRun, &[Commit]),
+    (continuation, saving): (&Value, &Saving),
+    (wiring, prior): (&proxy::Wiring, Option<&Prior>),
+    (current, commits): (&MeasuredRun, &[Commit]),
     checked: bool,
     (diagnostics, notes): (&mut Vec<String>, &mut Vec<String>),
 ) -> bool {
-    let saving = save_checkpoint(out, continuation, checkpoint, history, checked);
-    let saved = saving.is_ok();
-    let (line, left_out) = match saving {
-        Err(reason) => (format!("no checkpoint saved: {reason}"), Vec::new()),
-        Ok(left_out) => {
-            let why = match checkpoint {
-                Checkpoint::Due { commits_after } => {
-                    format!("{commits_after} base commit(s) after the one before")
-                }
-                Checkpoint::Rerun => "in place of the one this commit's earlier run saved".into(),
-                _ => "the base branch had none".into(),
-            };
-            (
-                format!("checkpoint saved in {}: {why}", file::PACK),
-                left_out,
-            )
+    let fitness = Fitness::of(current, checked);
+    let settled = match (saving, continuation["history_out"].as_str()) {
+        (Saving::Unread { reason }, _) => Err(format!(
+            "the base history was not read, so this push's results alone are saved; the next base push reads it again and takes them in: {reason}"
+        )),
+        (Saving::Unsaved, _) => {
+            Err("this run's results were not uploaded, so no history of it is either".into())
         }
-    };
+        (_, None) => Err("no --history-out names where to save this push's history".into()),
+        (Saving::Checkpoint, Some(directory)) => save_checkpoint(
+            out,
+            Path::new(directory),
+            (prior, current, commits),
+            &fitness,
+        ),
+        (Saving::Rolling { onto, artifacts }, Some(directory)) => every(continuation)
+            .and_then(|every| {
+                let push = RollingPush {
+                    onto: *onto,
+                    every,
+                    fitness: &fitness,
+                };
+                push.save(
+                    out,
+                    Path::new(directory),
+                    (wiring, artifacts),
+                    (current, commits),
+                )
+            }),
+    }
+    .unwrap_or_else(|reason| Settled::nothing(&reason));
     if !checked {
         // Such a job's log has no report to show the diagnostics in, and nothing was judged.
-        *notes = vec![line.clone()];
+        *notes = vec![settled.line.clone()];
     }
-    diagnostics.push(line);
-    diagnostics.extend(left_out.iter().cloned());
-    notes.extend(left_out);
-    saved
+    diagnostics.push(settled.line);
+    diagnostics.extend(settled.left_out.iter().cloned());
+    notes.extend(settled.left_out);
+    settled.saved
 }
 
-/// Save a base push's checkpoint beside the results, for its own artifact, where one is due: the
-/// file before, the runs filled in of missing commits, and this run, as onebudgetspec packs them.
-/// Answers what it left out for size, which the comment and the job log alike say, or why none
-/// was saved.
+/// How many base commits apart a checkpoint is, as `report` resolved it.
+fn every(continuation: &Value) -> Result<NonZeroU32, String> {
+    serde_json::from_value(continuation["checkpoint_every"].clone())
+        .map_err(|error| format!("the saved checkpoints.every is unreadable: {error}"))
+}
+
+fn filled_in(out: &Path) -> Result<Vec<MeasuredRun>, String> {
+    saved_document::<HistoryUpdate>(&out.join(file::UPDATE))
+        .map(|update| update.filled)
+        .map_err(|failure| failure.to_string())
+}
+
+/// A base push about to save its rolling entry.
+struct RollingPush<'a> {
+    onto: Onto,
+    every: NonZeroU32,
+    fitness: &'a Fitness,
+}
+
+impl RollingPush<'_> {
+    /// Roll the history forward to this push, its run finished, over what `report` read.
+    fn save(
+        &self,
+        out: &Path,
+        directory: &Path,
+        (wiring, artifacts): (&proxy::Wiring, &Artifacts),
+        (current, commits): (&MeasuredRun, &[Commit]),
+    ) -> Result<Settled, String> {
+        let repository = current
+            .run
+            .repository
+            .parse()
+            .map_err(|reason| format!("{}: {reason}", current.run.repository))?;
+        let rolling = Rolling::open(
+            wiring,
+            &repository,
+            &current.run.base_ref,
+            artifacts,
+            &state::state_directory(out),
+        )
+        .map_err(|failure| failure.to_string())?;
+        let push = history::push(current.clone(), commits)?.filling(filled_in(out)?);
+        // onebudgetspec saves a checkpoint whenever one is due; an unfit run puts it off.
+        let every = match self.fitness {
+            Fitness::Fit => self.every,
+            Fitness::Unfit(_) => NonZeroU32::MAX,
+        };
+        let rolled = rolling.roll(&push, every)?;
+        let waits = match (self.onto.remaining(self.every), self.fitness) {
+            (Some(remaining), _) => Some(format!(
+                "one is due in {remaining} more base commit(s), as checkpoints.every is {}",
+                self.every
+            )),
+            (None, Fitness::Unfit(why)) => Some(format!(
+                "one is due, but {why}; the next base push saves it"
+            )),
+            (None, Fitness::Fit) => None,
+        };
+        match (&rolled.checkpoint, self.fitness) {
+            // Only a history read whole gives one unasked, and the next push reads it whole again.
+            (Some(_), Fitness::Unfit(_)) => {
+                return Err(waits.unwrap_or_else(|| "this run is no checkpoint's newest".into()));
+            }
+            _ => rolled.save(directory).map_err(|error| error.reason)?,
+        }
+        let line = if rolled.checkpoint.is_some() {
+            format!("checkpoint saved in {}: {}", file::PACK, self.why())
+        } else {
+            let waits = waits.unwrap_or_else(|| "the next base push saves it".into());
+            format!("no checkpoint saved: {waits}")
+        };
+        Ok(Settled {
+            saved: true,
+            line,
+            left_out: rolled.notes,
+        })
+    }
+
+    /// Why this push saves a checkpoint.
+    fn why(&self) -> String {
+        match self.onto {
+            Onto::Checkpoint { commits } => {
+                format!("{commits} base commit(s) after the one before")
+            }
+            Onto::OwnCheckpoint => "in place of the one this commit's earlier run saved".into(),
+            Onto::Start { .. } => "the base branch had none".into(),
+            Onto::Whole => {
+                "no rolling entry to continue from, so the history was read whole".into()
+            }
+        }
+    }
+}
+
+/// Save a checkpoint alone, of the file before that `--saved-history` named, the runs filled in and
+/// this one, as onebudgetspec packs them.
 fn save_checkpoint(
     out: &Path,
-    continuation: &Value,
-    checkpoint: &Checkpoint,
+    directory: &Path,
     (prior, current, commits): (Option<&Prior>, &MeasuredRun, &[Commit]),
-    checked: bool,
-) -> Result<Vec<String>, String> {
-    match checkpoint {
-        Checkpoint::Later { remaining } => {
-            return Err(format!(
-                "one is due in {remaining} more base commit(s), as checkpoints.every is {}",
-                continuation["checkpoint_every"]
-            ));
-        }
-        Checkpoint::Unread { reason } => {
-            return Err(format!(
-                "the base history was not read, so one would not be exact; the next base push reads it again: {reason}"
-            ));
-        }
-        Checkpoint::First | Checkpoint::Rerun | Checkpoint::Due { .. } => {}
+    fitness: &Fitness,
+) -> Result<Settled, String> {
+    if let Fitness::Unfit(why) = fitness {
+        return Err(format!(
+            "one is due, but {why}; the next base push saves it"
+        ));
     }
-    if !checked {
-        return Err(
-            "one is due, but this run's enforced check could not run; the next base push saves it"
-                .into(),
-        );
-    }
-    if !report::measured(&current.run) {
-        return Err(
-            "one is due, but this run completed no measurement; the next base push saves it".into(),
-        );
-    }
-    let directory = continuation["history_out"]
-        .as_str()
-        .ok_or("one is due, but no --history-out names where to save it")?;
-    let update: HistoryUpdate =
-        saved_document(&out.join(file::UPDATE)).map_err(|failure| failure.to_string())?;
-    let (packed, off_branch) = history::pack(prior, update.filled, current, commits)?;
+    let (packed, off_branch) = history::pack(prior, filled_in(out)?, current, commits)?;
     // Written as onebudgetspec measured it against the reader's limit: compact, never pretty.
-    state::write_json(&Path::new(directory).join(file::PACK), &packed.history)
+    state::write_json(&directory.join(file::PACK), &packed.history)
         .map_err(|failure| failure.to_string())?;
     let mut left_out = packed.notes;
     if off_branch > 0 {
@@ -295,7 +425,11 @@ fn save_checkpoint(
             file::PACK
         ));
     }
-    Ok(left_out)
+    Ok(Settled {
+        saved: true,
+        line: format!("checkpoint saved in {}", file::PACK),
+        left_out,
+    })
 }
 
 /// Save the run now holding its own commands' verdicts, and its comparison input judged again.

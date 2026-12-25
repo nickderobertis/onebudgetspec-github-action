@@ -22,9 +22,11 @@ import harness
 from harness import budgets_yaml, check_report, check_result, event_pull_request, zipped
 
 HISTORY = 'budget-history'
+ROLLING = 'budget-history-rolling'
 PACK = 'budget-history.json'
 CONCLUDE_STEP = 'Conclude with the ordinary budget verdict'
 V050 = Path(__file__).resolve().parent / 'fixtures/v0.5.0'
+V060 = Path(__file__).resolve().parent / 'fixtures/v0.6.0'
 # onevcs follows a `Link` on the real API origin alone, which this `gh` routes to the double.
 PAGED = {'ONEVCS_GH': str(harness.ROUTE_API_ORIGIN)}
 EXAMPLE = harness.ROOT / 'examples/collect-budget-results.yml'
@@ -64,9 +66,9 @@ class History(Journey):
         return json.loads(harness.base_history(self.host, self.repository, job.sha)[0])
 
     def checkpoint(self, job):
-        """The compact history a base push saved in its own artifact, or None."""
-        files = self.host.artifact_files(job.run_id, HISTORY)
-        return json.loads(files[PACK]) if files else None
+        """The compact history a base push saved in its rolling entry, or None."""
+        files = self.host.artifact_files(job.run_id, ROLLING) or {}
+        return json.loads(files[PACK]) if PACK in files else None
 
     def branch(self):
         """The base branch's commits, oldest first, as the journey pushed them."""
@@ -112,7 +114,8 @@ class History(Journey):
         runs = [run(index, head) for index, head in enumerate(heads)]
         for run_ in runs:
             run_['results'] = json.loads(run_['results'])
-        for at in range(commits - 1, -1, -per_file):
+        # Oldest first, as pushes upload them: the host numbers artifacts in that order.
+        for at in range((commits - 1) % per_file, commits, per_file):
             window = runs[max(0, at - per_file + 1):at + 1]
             rolling = {'schema_version': 1, 'repository': harness.REPOSITORY, 'base_ref': 'main', 'runs': window}
             run_id = 200 + at
@@ -143,9 +146,11 @@ class Played:
 
 
 class Checkpoints(unittest.TestCase):
-    """A base push saves its own results, and a checkpoint only when one is due; every pull request
-    reads what a compact history rebuilt on every push gave it. The fixture runs once under the
-    defaults and once saving a checkpoint on every push; each journey goes on from a moment of it."""
+    """A base push saves its own results and, in its rolling entry, every push since the newest
+    checkpoint, with a checkpoint only when one is due; every pull request reads what a compact history
+    rebuilt on every push gave it. The fixture runs once under the defaults, whose first checkpoint is
+    past its end, once with one due at commit 11 and once saving one on every push; each journey goes
+    on from a moment of the second."""
     maxDiff = None
 
     @classmethod
@@ -154,22 +159,28 @@ class Checkpoints(unittest.TestCase):
         cls.branch = fixture.Branch(harness)
         cls.addClassCleanup(cls.branch.repository.close)
         harness.Host().close()  # Builds and fetches the tools once, before the two runs share them.
-        with ThreadPoolExecutor(2) as runs:
-            defaults, each = (runs.submit(Played, cls.branch, environment) for environment in (None, every(1)))
-        cls.defaults, cls.each = defaults.result(), each.result()
+        with ThreadPoolExecutor(3) as runs:
+            defaults, spaced, each = (runs.submit(Played, cls.branch, environment)
+                                      for environment in (None, fixture.EVERY, every(1)))
+        cls.defaults, cls.spaced, cls.each = defaults.result(), spaced.result(), each.result()
 
-    def at(self, step, checkpoints=True):
-        """The fixture's repository and host as `step` left them under the defaults, or as if no
-        checkpoint had ever been saved there."""
+    def at(self, step, rolling=True):
+        """The fixture's repository and host as `step` left them with a checkpoint due at commit 11, or
+        as if no push there had ever saved a rolling entry."""
         host, branch = harness.Host(), self.branch.clone()
         self.addCleanup(host.close)
         self.addCleanup(branch.repository.close)
-        host.restore(self.defaults.states[step])
-        if not checkpoints:
-            for run_id, artifacts in host.artifacts.items():
-                host.artifacts[run_id] = [item for item in artifacts if item['name'] != fixture.HISTORY]
+        host.restore(self.spaced.states[step])
+        if not rolling:
+            self.drop_rolling(host)
         return lambda next_step, environment=None, **options: fixture.run_step(
-            harness, host, branch, next_step, environment, **options), host, branch
+            harness, host, branch, next_step, {**fixture.EVERY, **(environment or {})}, **options), host, branch
+
+    @staticmethod
+    def drop_rolling(host):
+        """The host as if no push had ever saved a rolling entry."""
+        for run_id, artifacts in host.artifacts.items():
+            host.artifacts[run_id] = [item for item in artifacts if item['name'] != fixture.ROLLING]
 
     def sha(self, commit):
         return self.branch.commits[commit - 1]
@@ -179,8 +190,20 @@ class Checkpoints(unittest.TestCase):
         self.assertIsNotNone(step.pack, step.stdout)
         self.assertEqual(fixture.timeless(step.pack), fixture.timeless(self.each.left[commit].pack))
 
+    def assert_reads(self, host, branch, commit):
+        """The released plugin reads at `commit` the compact file saving one every push gave there."""
+        read, _ = harness.base_history(host, branch.repository, self.sha(commit))
+        self.assertEqual(fixture.timeless(json.loads(read)), fixture.timeless(self.each.left[commit].pack))
+
+    def assert_rolled(self, step, commit):
+        """A base push that saved its results and a rolling entry with no checkpoint in it."""
+        self.assertEqual(step.exit_code, 0, step.stdout)
+        self.assertEqual(set(step.artifacts), {fixture.RESULTS, fixture.ROLLING})
+        self.assertEqual(set(step.artifacts[fixture.ROLLING]), {fixture.RUN, fixture.UPDATE})
+        self.assertEqual((step.rolling['schema_version'], step.rolling['head_sha']), (2, self.sha(commit)))
+
     def assert_saved_alone(self, step, commit):
-        """A base push that saved its own results and no history artifact."""
+        """A base push that saved its own results and no rolling entry."""
         self.assertEqual(step.exit_code, 0, step.stdout)
         self.assertEqual(set(step.artifacts), {fixture.RESULTS})
         self.assertNotIn('history-upload', step.uploaded)
@@ -203,8 +226,8 @@ class Checkpoints(unittest.TestCase):
     def test_every_pull_request_reads_what_v0_5_0_gave_it(self):
         self.assertEqual((self.branch.commits, self.branch.heads), (self.reference['commits'], self.reference['heads']))
         for name, released in self.reference['pulls'].items():
-            for played in (self.defaults, self.each):
-                with self.subTest(pull=name, every='default' if played is self.defaults else 1):
+            for spacing, played in (('default', self.defaults), (11, self.spaced), (1, self.each)):
+                with self.subTest(pull=name, every=spacing):
                     self.assertEqual(fixture.judged(played.left[name]), released)
         # The cancelled commit is in the baseline, with the merged pull request's run and figures.
         [filled] = [run for run in self.reference['pulls']['on-the-last']['baseline']
@@ -214,90 +237,101 @@ class Checkpoints(unittest.TestCase):
         folded, _ = harness.base_history(host, branch.repository, self.sha(fixture.COMMITS))
         self.assertEqual(fixture.timeless(json.loads(folded)), fixture.timeless(self.each.left[fixture.COMMITS].pack))
 
-    def test_a_checkpoint_is_saved_at_the_first_push_and_ten_base_commits_later_alone(self):
+    def test_a_checkpoint_is_saved_in_the_rolling_entry_it_is_due_in_alone(self):
         pushes = [commit for commit in range(1, fixture.COMMITS + 1) if commit != fixture.CANCELLED]
-        self.assertEqual([commit for commit in pushes if self.defaults.left[commit].pack], [1, 11])
+        self.assertEqual([commit for commit in pushes if self.defaults.left[commit].pack], [])
+        self.assertEqual([commit for commit in pushes if self.spaced.left[commit].pack], [11])
         self.assertEqual([commit for commit in pushes if self.each.left[commit].pack], pushes)
         for commit in pushes:
-            left = self.defaults.left[commit]
+            left = self.spaced.left[commit]
             with self.subTest(commit=commit):
                 self.assertEqual(left.exit_code, 0, left.stdout)
+                self.assertEqual(set(left.artifacts), {fixture.RESULTS, fixture.ROLLING})
                 files = left.artifacts[fixture.RESULTS]
                 self.assertLessEqual({fixture.RUN, fixture.UPDATE}, set(files))
-                self.assertNotIn('rolling-history.json', files)
-                update = left.update
-                self.assertEqual({key: update[key] for key in ('schema_version', 'repository', 'base_ref', 'head_sha')},
-                                 {'schema_version': 1, 'repository': harness.REPOSITORY, 'base_ref': 'main',
-                                  'head_sha': self.sha(commit)})
+                self.assertFalse({'rolling-history.json', fixture.PACK} & set(files))
                 # The push after the cancelled one filled it in; no other push filled anything.
-                self.assertEqual([(run['head_sha'], run['run_id']) for run in update['filled']],
-                                 [(self.sha(fixture.CANCELLED), str(fixture.RUN_IDS['merged']))]
-                                 if commit == fixture.CANCELLED + 1 else [])
+                filled = ([(self.sha(fixture.CANCELLED), str(fixture.RUN_IDS['merged']))]
+                          if commit == fixture.CANCELLED + 1 else [])
+                for version, update in ((1, left.update), (2, left.rolling)):
+                    self.assertEqual({key: update[key] for key in ('schema_version', 'repository', 'base_ref', 'head_sha')},
+                                     {'schema_version': version, 'repository': harness.REPOSITORY, 'base_ref': 'main',
+                                      'head_sha': self.sha(commit)})
+                    self.assertEqual([(run['head_sha'], run['run_id']) for run in update['filled']], filled)
                 saved = [content.decode() for artifact in left.artifacts.values() for content in artifact.values()]
                 self.assertEqual(set(re.findall(r'"repository":\s*"([^"]*)"', ''.join(saved))), {harness.REPOSITORY})
-                if commit in (1, 11):
-                    self.assertEqual(set(left.artifacts[fixture.HISTORY]), {fixture.PACK})
+                rolled = {item['sha']: item['push'] and item['push']['saved'] for item in left.rolling['rolled']['commits']}
+                if commit == 11:
+                    self.assertEqual(rolled, {})
                     self.assert_exact(left, commit)
                 else:
-                    self.assert_saved_alone(left, commit)
-                    # The cancelled commit counts toward the tenth, as every base commit does.
-                    remaining = 11 - commit if commit < 11 else 21 - commit
+                    self.assert_rolled(left, commit)
+                    # Every base commit since the checkpoint, the cancelled one with no run.
+                    since = range(1 if commit < 11 else 12, commit + 1)
+                    self.assertEqual(rolled, {self.sha(n): None if n == fixture.CANCELLED else 'run' for n in since})
+                    # The cancelled commit counts toward the eleventh, as every base commit does.
+                    remaining = 11 - commit if commit < 11 else 22 - commit
                     self.assertIn(f'no checkpoint saved: one is due in {remaining} more base commit(s)', left.log())
-        self.assertIn('checkpoint saved in budget-history.json: the base branch had none', self.defaults.left[1].log())
-        self.assertIn('checkpoint saved in budget-history.json: 10 base commit(s) after the one before',
-                      self.defaults.left[11].log())
+        self.assertIn('checkpoint saved in budget-history.json: the base branch had none', self.spaced.left[11].log())
+        self.assertIn('checkpoint saved in budget-history.json: 1 base commit(s) after the one before',
+                      self.each.left[11].log())
 
     def test_the_environment_sets_how_often_one_is_saved_and_how_many_pushes_a_read_folds(self):
         run, host, _ = self.at(8)
-        # Seven base commits follow the first one's checkpoint; the cancelled one of them saved nothing.
-        within = run('regresses', every(2, fold_limit=6))
+        # Eight base commits and no checkpoint yet; the cancelled one of them saved nothing.
+        within = run('regresses', every(2, fold_limit=7))
         self.assertEqual(fixture.judged(within), self.reference['pulls']['regresses'])
         host.clear_requests()
-        past = run('regresses', every(2, fold_limit=5))
-        self.assert_no_baseline(past, host, '7 base commits follow the newest checkpoint',
+        past = run('regresses', every(2, fold_limit=6))
+        self.assert_no_baseline(past, host, '7 base commits have saved results and there is no checkpoint',
                                 'the next base push writes a checkpoint')
-        self.assertEqual(host.count(r'/artifacts/\d+/zip'), 1, 'the checkpoint alone was downloaded')
+        self.assertEqual(host.count(r'/artifacts/\d+/zip'), 1, 'the newest rolling entry alone was downloaded')
         self.assertEqual(past.exit_code, 1, 'its own overruns still fail it')
         self.assert_exact(run(9, every(2, fold_limit=5)), 9)
 
     def test_the_project_file_sets_the_same(self):
         stated = 'checkpoints:\n  every: {}\n  fold_limit: {}\n'
-        branch = fixture.Branch(harness, files={'onebudgetspec.yaml': stated.format(3, 3)},
+        branch = fixture.Branch(harness, files={'onebudgetspec.yaml': stated.format(4, 4)},
                                 pull_files={'on-the-third': {'onebudgetspec.yaml': stated.format(1, 1)}})
         self.addCleanup(branch.repository.close)
         with ThreadPoolExecutor(2) as runs:
             stated, each = (runs.submit(Played, branch, environment, (1, 2, 3, 'on-the-third', 4))
                             for environment in (None, every(1)))
         stated, each = stated.result().left, each.result().left
-        self.assertEqual([commit for commit in (1, 2, 3, 4) if stated[commit].pack], [1, 4])
-        self.assertIn('one is due in 1 more base commit(s), as checkpoints.every is 3', stated[3].log())
+        self.assertEqual([commit for commit in (1, 2, 3, 4) if stated[commit].pack], [4])
+        self.assertIn('one is due in 1 more base commit(s), as checkpoints.every is 4', stated[3].log())
         past = stated['on-the-third']
         self.assertEqual(past.input['baseline'], [])
         for shown in (past.markdown, past.log()):
-            self.assertIn('baseline unavailable: 2 base commits follow the newest checkpoint', shown)
+            self.assertIn('baseline unavailable: 3 base commits have saved results and there is no checkpoint', shown)
             self.assertIn('the next base push writes a checkpoint', shown)
         self.assertEqual(fixture.timeless(stated[4].pack), fixture.timeless(each[4].pack))
 
     def test_an_incomplete_listing_leaves_the_checkpoint_to_the_next_push(self):
-        run, host, _ = self.at(10)
+        # With no rolling entry to continue from, the results are listed whole.
+        run, host, _ = self.at(10, rolling=False)
 
         def endless(listed):
-            """More pages than a read follows, the tenth push's entry on the last."""
+            """More pages of results than a read follows, the tenth push's entry on the last."""
+            if not listed or listed[0]['name'] != fixture.RESULTS:
+                return [listed]
             newest = [item for item in listed if item['id'] == self.artifact(host, 10)]
             return [[item for item in listed if item not in newest], *[[]] * 50, newest]
         host.artifact_pages = endless
         unread = run(11, PAGED)
         self.assert_saved_alone(unread, 11)
-        self.assertRegex(unread.log(), 'no checkpoint saved: the base history was not read.* listing of budget-results '
-                                       'artifacts is incomplete')
+        self.assertRegex(unread.log(), 'no checkpoint saved: the base history was not read.*its listing of base pushes is '
+                                       'incomplete')
         host.artifact_pages = None
         self.assert_exact(run(12), 12)
 
-    def test_a_fresh_repository_saves_its_first_checkpoint_at_its_first_push(self):
+    def test_a_fresh_repository_rolls_from_its_first_push(self):
         first = self.defaults.left[1]
-        self.assertEqual(first.pack['commits'][0]['sha'], self.sha(1))
-        self.assertEqual([len(first.pack['runs']), len(first.pack['commits'])], [1, 1])
-        self.assertLessEqual({fixture.RUN, fixture.UPDATE}, set(first.artifacts[fixture.RESULTS]))
+        self.assert_rolled(first, 1)
+        self.assertIsNone(first.rolling['rolled']['checkpoint'])
+        self.assertEqual([item['sha'] for item in first.rolling['rolled']['commits']], [self.sha(1)])
+        self.assertIn('no baseline yet: no base push before this one saved a result its history can hold', first.log())
+        self.assertIn('one is due in 19 more base commit(s), as checkpoints.every is 20', first.log())
         self.assertNotIn('unavailable: no', first.log())
         following = self.defaults.left['on-the-first']
         self.assertEqual([run['head_sha'] for run in following.input['baseline']], [self.sha(1)])
@@ -309,13 +343,14 @@ class Checkpoints(unittest.TestCase):
         self.assertIn('no baseline yet: no history exists yet', before.log())
         self.assertNotIn('baseline unavailable', before.log())
 
-    def test_saved_pushes_with_no_checkpoint_are_folded_and_the_next_push_saves_one(self):
-        run, host, _ = self.at(8, checkpoints=False)
+    def test_saved_pushes_with_no_rolling_entry_are_folded_and_the_next_push_rolls_them_forward(self):
+        run, host, branch = self.at(8, rolling=False)
         past = run('regresses', every(2, fold_limit=6))
         self.assert_no_baseline(past, host, '7 base commits have saved results and there is no checkpoint',
                                 'the next base push writes a checkpoint')
         self.assertEqual(fixture.judged(run('regresses')), self.reference['pulls']['regresses'])
-        self.assert_exact(run(9), 9)
+        self.assert_rolled(run(9), 9)
+        self.assert_reads(host, branch, 9)
 
     def test_a_compact_file_v0_5_0_saved_is_the_checkpoint_this_release_continues_from(self):
         run, host, branch = self.at(1)
@@ -326,23 +361,26 @@ class Checkpoints(unittest.TestCase):
         host.attach(run_id, fixture.HISTORY, zipped({fixture.PACK: saved.pop(fixture.PACK)}))
         host.attach(run_id, fixture.RESULTS, zipped(saved))
         first = run(13)
-        self.assert_saved_alone(first, 13)
-        self.assertIn('no checkpoint saved: one is due in 9 more base commit(s)', first.log())
+        # No rolling entry follows that checkpoint, so the push reads the history whole once and saves its own.
+        self.assertIn('checkpoint saved in budget-history.json: no rolling entry to continue from, so the history was '
+                      'read whole', first.log())
+        self.assertEqual({item['id']: item['baseline_n'] for item in first.report['rows']}['steady'], 12)
+        self.assert_exact(first, 13)
         self.assertEqual(fixture.judged(run('on-the-last')), self.reference['pulls']['on-the-last'])
         folded, answer = harness.base_history(host, branch.repository, self.sha(13))
-        self.assertEqual(answer['checkpoint']['head_sha'], self.sha(fixture.CONTINUED))
+        self.assertEqual(answer['checkpoint']['head_sha'], self.sha(13))
         self.assertEqual(fixture.timeless(json.loads(folded)), fixture.timeless(self.each.left[13].pack))
 
     def test_an_older_entry_listed_before_a_later_page_hides_no_push(self):
         def oldest_first(listed):
             """The results on two pages, by id and not by time: the oldest pushes' come first."""
-            if listed and listed[0]['name'] == fixture.HISTORY:
+            if not listed or listed[0]['name'] != fixture.RESULTS:
                 return [listed]
             oldest = sorted(listed, key=lambda item: item['id'])
             return [oldest[:len(oldest) // 2], oldest[len(oldest) // 2:]]
 
         def paged(step, *more):
-            run, host, _ = self.at(step)
+            run, host, _ = self.at(step, rolling=False)
             host.artifact_pages = oldest_first
             return {name: run(name, PAGED) for name in more}
         with ThreadPoolExecutor(2) as runs:
@@ -355,24 +393,25 @@ class Checkpoints(unittest.TestCase):
         self.assert_exact(left[11], 11)
 
     def test_a_failed_download_gives_no_partial_history(self):
-        def fails(step, failing, unread, pull, following, checkpoints):
-            run, host, _ = self.at(step, checkpoints=checkpoints)
+        def fails(step, failing, unread, pull, following):
+            run, host, branch = self.at(step, rolling=False)
             refused = {'path': rf'/artifacts/{self.artifact(host, failing)}/zip', 'status': 502, 'times': 99}
             host.refuse.append(refused)
             pushed = run(unread)
             self.assert_saved_alone(pushed, unread)
             self.assertIn('no checkpoint saved: the base history was not read', pushed.log())
             self.assertIn('could not download its artifact', pushed.log())
-            self.assertIn(self.sha(failing) if checkpoints else str(fixture.RUN_IDS[failing]), pushed.log())
+            self.assertIn(self.sha(failing), pushed.log())
             self.assertGreater(refused['times'], 0)
             downloads = [path for _, path in host.requests if path.endswith('/zip')]
             self.assertGreater(len(set(downloads)), 1, 'another push\'s results were read first')
             self.assert_no_baseline(run(pull), host, 'could not download its artifact')
             host.refuse.clear()
-            self.assert_exact(run(following), following)
+            self.assertIn(fixture.ROLLING, run(following).artifacts)
+            self.assert_reads(host, branch, following)
         with ThreadPoolExecutor(2) as runs:
-            for done in [runs.submit(fails, 10, 9, 11, 'before-the-tenth', 12, True),
-                         runs.submit(fails, 8, 7, 9, 'regresses', 10, False)]:
+            for done in [runs.submit(fails, 10, 9, 11, 'before-the-tenth', 12),
+                         runs.submit(fails, 8, 7, 9, 'regresses', 10)]:
                 done.result()
 
     def test_a_re_run_of_the_checkpoints_own_push_replaces_it(self):
@@ -382,14 +421,14 @@ class Checkpoints(unittest.TestCase):
         # What v0.5.0's re-run of that job wrote, but for the moments each ran at.
         self.assertEqual(json.dumps(fixture.timeless(again.pack)), self.reference['rerun_pack'])
         read, answer = harness.base_history(host, branch.repository, self.sha(fixture.RERUN))
-        self.assertEqual(read, again.artifacts[fixture.HISTORY][fixture.PACK])
+        self.assertEqual(json.loads(read), again.pack)
         self.assertEqual((answer['commits_after_checkpoint'], answer['selected']['attempt']), (0, 2))
         newest = run('on-the-eleventh').input['baseline'][0]
         self.assertEqual((newest['head_sha'], newest['attempt']), (self.sha(fixture.RERUN), 2))
         self.assertEqual({result['id']: result['actual'] for result in newest['results']['results']}['steady'], 11.0)
         # Any other push's re-run is folded as every push is, and saves no checkpoint.
         run, host, branch = self.at(10)
-        self.assert_saved_alone(run(10, fixture.RERUN_FIGURE, attempt=2), 10)
+        self.assert_rolled(run(10, fixture.RERUN_FIGURE, attempt=2), 10)
         folded = json.loads(harness.base_history(host, branch.repository, self.sha(10))[0])
         self.assertEqual((folded['runs'][-1]['attempt'], folded['runs'][-1]['results'][0][1]), (2, 11.0))
 
@@ -398,9 +437,248 @@ class Checkpoints(unittest.TestCase):
         host.upload_failures, host.uploads_before_failing = 1, 1
         failed = run(11)
         self.assertEqual((failed.exit_code, set(failed.artifacts)), (0, {fixture.RESULTS}))
-        self.assertIn('::warning::the checkpoint upload failed: no checkpoint of this commit is in artifact budget-history',
-                      failed.log())
+        self.assertIn('::warning::the rolling history upload failed: artifact budget-history-rolling holds no entry of this '
+                      'commit', failed.log())
         self.assert_exact(run(12), 12)
+
+
+class Line:
+    """A line of base pushes run in order under one environment: what each left, what each asked the host
+    for, and the host after it."""
+
+    def __init__(self, line, environment, last):
+        host, clone = harness.Host(), line.clone()
+        self.left, self.states, self.asked = {}, {}, {}
+        try:
+            for number in range(1, last + 1):
+                host.clear_requests()
+                self.left[number] = clone.push(host, number, environment)
+                self.asked[number], self.states[number] = Asked(host), host.state()
+        finally:
+            host.close()
+            clone.repository.close()
+
+
+class Asked:
+    """What a base push asked the host for: each artifact downloaded, by id, and each page listed."""
+
+    def __init__(self, host):
+        paths = [path for _, path in host.requests]
+        self.downloads = [int(found[1]) for path in paths if (found := re.search(r'/artifacts/(\d+)/zip$', path))]
+        self.pages = {name: [path for path in paths if f'/artifacts?name={name}&' in path]
+                      for name in (fixture.RESULTS, fixture.HISTORY, fixture.ROLLING)}
+
+
+class Rolling(unittest.TestCase):
+    """Each base push rolls the previous push's update forward. A line of 22 base commits, the seventh's
+    job saving nothing, runs once with no checkpoint setting and, to its eleventh, once with one every 5;
+    `fixtures/v0.6.0` holds what v0.6.0's pushes over the same runs gave a reader."""
+    maxDiff = None
+    FIVE = every(5)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.reference = json.loads((V060 / 'line-reference.json').read_text())
+        cls.line = fixture.Line(harness)
+        cls.addClassCleanup(cls.line.repository.close)
+        harness.Host().close()  # Builds and fetches the tools once, before the two runs share them.
+        with ThreadPoolExecutor(2) as runs:
+            defaults = runs.submit(Line, cls.line, None, fixture.LINE)
+            fives = runs.submit(Line, cls.line, cls.FIVE, 11)
+        cls.defaults, cls.fives = defaults.result(), fives.result()
+
+    def at(self, played, number):
+        """The host and repository as base commit `number`'s push left them in `played`."""
+        host, line = harness.Host(), self.line.clone()
+        self.addCleanup(host.close)
+        self.addCleanup(line.repository.close)
+        host.restore(played.states[number])
+        return host, line
+
+    def push(self, host, line, number, environment=None, **options):
+        """A base push, with what it asked the host for."""
+        host.clear_requests()
+        step = line.push(host, number, environment, **options)
+        self.assertEqual(step.exit_code, 0, step.stdout)
+        return step, Asked(host)
+
+    def sha(self, number):
+        return self.line.commits[number - 1]
+
+    @staticmethod
+    def entry(host, number, name=fixture.ROLLING):
+        """The artifact of that name base commit `number`'s push uploaded."""
+        [item] = [item for item in host.artifacts[str(fixture.FIRST_RUN + number)] if item['name'] == name]
+        return item
+
+    def key(self, played, number):
+        """The id of base commit `number`'s rolling entry in `played`."""
+        [key] = [item['id'] for item in played.states[number][1][str(fixture.FIRST_RUN + number)]
+                 if item['name'] == fixture.ROLLING]
+        return key
+
+    def read(self, host, line, number):
+        """What the released plugin's history read gives at base commit `number`."""
+        return fixture.timeless(json.loads(harness.base_history(host, line.repository, line.commits[number - 1])[0]))
+
+    def assert_reads_as_v0_6_0(self, played, *numbers):
+        for number in numbers:
+            with self.subTest(read_at=number):
+                self.assertEqual(self.read(*self.at(played, number), number), self.reference['reads'][str(number)])
+
+    def rolled(self, step):
+        """Each commit a push's update lists, with what it says that commit's push saved."""
+        return {item['sha']: item['push'] and item['push']['saved'] for item in step.rolling['rolled']['commits']}
+
+    def expected(self, numbers):
+        return {self.sha(number): None if number == fixture.SILENT else 'run' for number in numbers}
+
+    def baseline(self, step):
+        """The base commits a push was compared with, oldest first."""
+        held = {run['head_sha'] for run in step.input['baseline']}
+        return [number for number in range(1, fixture.LINE + 1) if self.sha(number) in held]
+
+    def assert_rolling_entries(self, played, checkpoints):
+        """Every push saved its results and a schema-2 update, and a checkpoint beside that only at
+        `checkpoints`, never among the results or in an artifact of its own."""
+        for number, step in played.left.items():
+            if number == fixture.SILENT:
+                continue
+            with self.subTest(push=number):
+                self.assertEqual(step.exit_code, 0, step.stdout)
+                self.assertEqual(set(step.artifacts), {fixture.RESULTS, fixture.ROLLING})
+                self.assertNotIn(fixture.PACK, step.artifacts[fixture.RESULTS])
+                due = number in checkpoints
+                self.assertEqual(set(step.artifacts[fixture.ROLLING]),
+                                 {fixture.RUN, fixture.UPDATE} | ({fixture.PACK} if due else set()))
+                self.assertEqual((step.rolling['schema_version'], step.rolling['head_sha']), (2, self.sha(number)))
+                # Every base commit since the checkpoint, the one whose job saved nothing with no run.
+                since = max((at for at in checkpoints if at <= number), default=0) + 1
+                self.assertEqual(self.rolled(step), self.expected(range(since, number + 1)))
+                self.assertEqual('checkpoint saved in budget-history.json' in step.log(), due)
+
+    def test_with_no_setting_each_push_fetches_the_one_before_and_the_twentieth_saves_a_checkpoint(self):
+        self.assertEqual(self.line.commits, self.reference['commits'])
+        self.assert_rolling_entries(self.defaults, {20})
+        saved = [number for number in self.defaults.left if number != fixture.SILENT]
+        for before, number in zip([None, *saved], saved):
+            asked = self.defaults.asked[number]
+            with self.subTest(push=number):
+                self.assertEqual(asked.downloads, [self.key(self.defaults, before)] if before else [])
+                self.assertEqual({name: len(pages) for name, pages in asked.pages.items() if name != fixture.RESULTS},
+                                 {fixture.HISTORY: 0 if before else 1, fixture.ROLLING: 1})
+        self.assert_reads_as_v0_6_0(self.defaults, 11, 19, 20, 22)
+
+    def test_a_configured_interval_saves_one_there_and_only_those_pushes_compare_with_the_whole_history(self):
+        self.assert_rolling_entries(self.fives, {5, 10})
+        self.assertIn('checkpoint saved in budget-history.json: 5 base commit(s) after the one before',
+                      self.fives.left[10].log())
+        self.assertIn('one is due in 1 more base commit(s), as checkpoints.every is 5', self.fives.left[9].log())
+        # An ordinary push downloads the previous entry alone, so it is compared with what that holds: the
+        # base commits since the newest checkpoint.
+        line = 'compared with the {} base commit(s) since the newest checkpoint; a pull request compares with the whole history'
+        for number, before, compared in ((8, 6, [6]), (9, 8, [6, 8])):
+            step = self.fives.left[number]
+            with self.subTest(push=number):
+                self.assertEqual(self.fives.asked[number].downloads, [self.key(self.fives, before)])
+                self.assertEqual(self.baseline(step), compared)
+                self.assertIn(line.format(number - 6), step.markdown)
+        # The push that saves a checkpoint reads the one before it too, and one whose previous entry is a
+        # checkpoint holds it: both are compared with the whole history.
+        for number, entries, compared in ((6, (5,), [1, 2, 3, 4, 5]), (10, (9, 5), [1, 2, 3, 4, 5, 6, 8, 9])):
+            step = self.fives.left[number]
+            with self.subTest(push=number):
+                self.assertEqual(self.fives.asked[number].downloads, [self.key(self.fives, entry) for entry in entries])
+                self.assertEqual(self.baseline(step), compared)
+                self.assertNotIn('since the newest checkpoint', step.markdown)
+        self.assert_reads_as_v0_6_0(self.fives, 11)
+
+    def test_results_uploaded_after_the_previous_push_listed_are_folded_in_across_pages(self):
+        host, line = self.at(self.fives, 5)
+        six = every(6)
+        # The ninth push ends before the sixth's and the eighth's do, so its entry carries neither run.
+        ninth, _ = self.push(host, line, 9, six)
+        self.assertEqual(self.rolled(ninth), {self.sha(6): None, self.sha(7): None, self.sha(8): None, self.sha(9): 'run'})
+        recorded = str(self.entry(host, 9)['id'])
+        self.push(host, line, 6, six)
+        # The eighth's rolling entry does not upload, so its results are in no rolling entry at all.
+        host.upload_failures, host.uploads_before_failing = 1, 1
+        self.push(host, line, 8, six)
+        self.assertEqual([item['name'] for item in host.artifacts[str(fixture.FIRST_RUN + 8)]], [fixture.RESULTS])
+        host.artifact_pages = lambda listed: [[item] for item in listed] or [[]]  # One entry a page.
+        tenth, asked = self.push(host, line, 10, {**six, **PAGED})
+        host.artifact_pages = None
+        self.assertEqual(self.rolled(tenth), self.expected(range(6, 11)))
+        # Each unaccounted entry once: both pushes' rolling entries and the results in neither.
+        self.assertEqual(sorted(asked.downloads), sorted([self.entry(host, 9)['id'], self.entry(host, 6)['id'],
+                                                          self.entry(host, 8, fixture.RESULTS)['id']]))
+        # The listings go back page by page, and record the newest entry each of them held.
+        self.assertGreater(len(asked.pages[fixture.ROLLING]), 1)
+        self.assertGreater(len(asked.pages[fixture.RESULTS]), 1)
+        self.assertEqual(tenth.rolling['rolled']['listed'], {'rolling': str(self.entry(host, 6)['id']),
+                                                             'results': str(self.entry(host, 8, fixture.RESULTS)['id'])})
+        self.assertIn(recorded, tenth.rolling['rolled']['accounted'])
+        self.assertEqual(self.read(host, line, 10), self.read(*self.at(self.fives, 10), 10))
+
+    def assert_carried_on(self, host, line, number, played, environment=None):
+        """Base commit `number`'s push, though its previous rolling entry is unusable, saves an update that
+        with the checkpoint beside it, where it has one, holds every base commit and run since the last
+        checkpoint; the plugin reads what it reads where no entry was lost."""
+        step, _ = self.push(host, line, number, environment)
+        self.assertEqual((step.rolling['schema_version'], step.rolling['head_sha']), (2, self.sha(number)))
+        listed = self.rolled(step)
+        if step.pack:
+            self.assertEqual(listed, {})
+            runs = harness.held(step.pack)
+            listed = {commit['sha']: 'run' if commit['sha'] in runs else None for commit in step.pack['commits']}
+        else:
+            self.assertEqual(step.rolling['rolled']['checkpoint'], None if played is self.defaults else {
+                'in': 'entry', 'entry': str(self.key(self.fives, 5)), 'sha': self.sha(5),
+                'committed_at': step.rolling['rolled']['checkpoint']['committed_at']})
+        since = range(1 if played is self.defaults else 6, number + 1)
+        self.assertEqual({sha: saved for sha, saved in listed.items() if sha in self.expected(since)}, self.expected(since))
+        self.assertEqual(self.read(host, line, number), self.read(*self.at(played, number), number))
+        return step
+
+    def test_a_missing_previous_entry_is_made_up_for_from_the_checkpoint_and_the_results(self):
+        for name, played, environment in (('no checkpoint yet', self.defaults, None),
+                                          ('after a checkpoint', self.fives, self.FIVE)):
+            with self.subTest(name):
+                host, line = self.at(played, 8)
+                host.artifacts[str(fixture.FIRST_RUN + 8)] = [self.entry(host, 8, fixture.RESULTS)]
+                step = self.assert_carried_on(host, line, 9, played, environment)
+                self.assertIsNone(step.pack)
+
+    def test_a_corrupt_previous_entry_is_made_up_for_from_the_checkpoint_and_the_results(self):
+        whole = self.fives.left[8].artifacts[fixture.ROLLING]
+        cut = zipped({fixture.RUN: whole[fixture.RUN], fixture.UPDATE: whole[fixture.UPDATE][:-40]})
+        for name, played, environment, damaged in (('no checkpoint yet', self.defaults, None, b'not an archive'),
+                                                   ('its update cut short', self.fives, self.FIVE, cut),
+                                                   ('no archive', self.fives, self.FIVE, b'not an archive')):
+            with self.subTest(name):
+                host, line = self.at(played, 8)
+                host.archives[str(self.entry(host, 8)['id'])] = damaged
+                self.assert_carried_on(host, line, 9, played, environment)
+
+    def test_a_previous_entry_that_does_not_download_is_made_up_for_alike(self):
+        host, line = self.at(self.fives, 8)
+        host.refuse.append({'path': rf'/artifacts/{self.entry(host, 8)["id"]}/zip', 'status': 502, 'times': 99})
+        self.assert_carried_on(host, line, 9, self.fives, self.FIVE)
+
+    def test_after_a_force_push_the_next_checkpoint_holds_only_the_branchs_commits(self):
+        host, line = self.at(self.fives, 10)
+        abandoned = set(line.commits[8:])
+        line.replace_after(8, 2)
+        # The newest entry is the abandoned checkpoint's: the push goes on from the one the branch holds.
+        ninth, _ = self.push(host, line, 9, self.FIVE, run_id=2009)
+        self.assertNotIn(fixture.HISTORY, ninth.artifacts)
+        tenth, _ = self.push(host, line, 10, self.FIVE, run_id=2010)
+        newest = tenth.pack or ninth.pack
+        self.assertIsNotNone(newest, 'the rollover saves a checkpoint')
+        self.assertEqual([commit['sha'] for commit in newest['commits']], line.commits[:len(newest['commits'])])
+        read = self.read(host, line, 10)
+        self.assertEqual(harness.held(read), [sha for number, sha in enumerate(line.commits, 1) if number != fixture.SILENT])
+        self.assertFalse(abandoned & {commit['sha'] for commit in read['commits']})
 
 
 class Compact(History):
@@ -448,10 +726,10 @@ class Compact(History):
         self.assertEqual(job.exit_code, 0, job.stdout)
         self.assertNotIn('history-upload', job.uploaded)
         self.assertEqual([a['name'] for a in self.host.artifacts[str(job.run_id)]], ['budget-results'])
-        # Its baseline is the base's checkpoint and the two pushes after it: two listings, three downloads.
-        self.assertEqual(self.host.count(r'/artifacts\?name=budget-history&'), 1)
-        self.assertEqual(self.host.count(r'/artifacts\?name=budget-results&'), 1)
-        self.assertEqual(self.host.count(r'/artifacts/\d+/zip'), 3)
+        # Its baseline is the base's newest rolling entry, all three pushes in it: one listing, one download.
+        self.assertEqual(self.host.count(r'/artifacts\?name=budget-history-rolling&'), 1)
+        self.assertEqual(self.host.count(r'/artifacts\?name='), 1)
+        self.assertEqual(self.host.count(r'/artifacts/\d+/zip'), 1)
         self.assertEqual(job.rows()['steady']['baseline_n'], 3)
 
     def test_overlapping_and_cancelled_pushes_leave_no_commit_out(self):
@@ -778,7 +1056,8 @@ class Collect(History):
         self.assertIn(line, empty.markdown())
         self.assertIn(line, empty.logs[CONCLUDE_STEP])
         self.repository.git('checkout', '--quiet', 'main')
-        pushed = self.job('push', self.repository.commit('a base push no pull request made'), inputs=example_inputs())
+        pushed = self.job('push', self.repository.commit('a base push no pull request made'), inputs=example_inputs(),
+                          environment=every(1))
         self.assertEqual(pushed.exit_code, 0, pushed.stdout)
         self.assertIn('No budget was measured on this run', pushed.markdown())
         self.assertIsNone(self.checkpoint(pushed))
@@ -1020,7 +1299,7 @@ class Scale(History):
         self.assertEqual(pull.rows()['budget-00000']['baseline_n'], 20)
         pushed = self.job('push', merge, inputs=example_inputs(), seconds=SCALE_SECONDS, environment=every(1))
         self.assertEqual(pushed.exit_code, 0, pushed.stdout)
-        files = self.host.artifact_files(pushed.run_id, HISTORY)
+        files = self.host.artifact_files(pushed.run_id, ROLLING)
         self.assertLess(len(files[PACK]), READER_LIMIT)
         pack = json.loads(files[PACK])
         self.assertEqual(len(pack['runs']), 200)
@@ -1040,7 +1319,7 @@ class Scale(History):
         _, merge = self.merged(base, 1000, 10.1, link_bytes=2000)
         pushed = self.job('push', merge, inputs=example_inputs(), seconds=SCALE_SECONDS, environment=every(1))
         self.assertEqual(pushed.exit_code, 0, pushed.stdout)
-        pack = json.loads(self.host.artifact_files(pushed.run_id, HISTORY)[PACK])
+        pack = json.loads(self.host.artifact_files(pushed.run_id, ROLLING)[PACK])
         dropped = {kind: count for kind, count in pack['dropped'].items() if count}
         self.assertTrue(dropped, 'the file had to leave something out')
         # The job log names each kind it left out with its number, as the saved file counts them.
@@ -1092,6 +1371,8 @@ class Direct(History):
         self.assertEqual(answer.returncode, 1)
         self.assertIn('choose a writable --history-out', answer.stderr)
         for arguments, said in ((['--history-artifact-name', 'budget-results'], 'must differ from --artifact-name'),
+                                (['--history-artifact-name', ROLLING], f'must not be {ROLLING}'),
+                                (['--artifact-name', ROLLING], f'must not be {ROLLING}'),
                                 (['--history-out', str(self.home / 'o2' / 'inside')], '--history-out lies inside --out'),
                                 (['--history-artifact-name', ' '], '--history-artifact-name must not be blank'),
                                 (['--collect-only', 'perhaps'], 'unsupported arguments')):

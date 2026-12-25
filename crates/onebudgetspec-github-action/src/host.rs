@@ -46,12 +46,14 @@ pub enum Query {
         /// The events kept; every event when empty.
         events: Vec<String>,
     },
-    /// Every artifact named `name`, newest first, at most `max_pages` pages.
+    /// Every artifact named `name`, newest first, back to `after` or at most `max_pages` pages.
     NamedArtifacts {
         /// The repository.
         repository: RepositorySlug,
         /// The artifact name.
         name: String,
+        /// Only the ones newer than this artifact id.
+        after: Option<NonZeroU64>,
         /// The most pages read.
         max_pages: u32,
     },
@@ -168,11 +170,13 @@ impl<'a> Reader<'a> {
         Ok(answer.runs)
     }
 
-    /// Every artifact named `name`, newest first, reading at most `max_pages` pages.
+    /// Every artifact named `name`, newest first, back to the artifact id `after` when one is given,
+    /// reading at most `max_pages` pages.
     pub fn named_artifacts(
         &mut self,
         phase: &str,
         name: &str,
+        after: Option<&str>,
         max_pages: u32,
     ) -> Result<NamedArtifacts, String> {
         self.ask(
@@ -180,19 +184,19 @@ impl<'a> Reader<'a> {
             &Query::NamedArtifacts {
                 repository: self.repository.clone(),
                 name: name.to_owned(),
+                after: after
+                    .map(|id| {
+                        id.parse()
+                            .map_err(|_| format!("{id:?} is not an artifact id"))
+                    })
+                    .transpose()?,
                 max_pages,
             },
         )
     }
 
-    /// Download artifact `id` and answer each of `names` it holds, none over `limit` bytes.
-    pub fn members(
-        &mut self,
-        phase: &str,
-        id: &str,
-        names: &[&str],
-        limit: u64,
-    ) -> Result<Vec<(String, Vec<u8>)>, String> {
+    /// Download artifact `id`'s archive, answering where it lies.
+    pub fn download(&mut self, phase: &str, id: &str) -> Result<PathBuf, String> {
         let output = self.scratch.join(format!("artifact-{id}.zip"));
         let _: ArtifactDownload = self.ask(
             phase,
@@ -204,13 +208,26 @@ impl<'a> Reader<'a> {
                 output: output.clone(),
             },
         )?;
-        let members = read_members(&output, id, names, limit);
-        let _ = std::fs::remove_file(&output);
+        Ok(output)
+    }
+
+    /// Download artifact `id` and answer each of `names` it holds, none over `limit` bytes.
+    pub fn members(
+        &mut self,
+        phase: &str,
+        id: &str,
+        names: &[&str],
+        limit: u64,
+    ) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let archive = self.download(phase, id)?;
+        let members = read_members(&archive, id, names, limit);
+        let _ = std::fs::remove_file(&archive);
         members
     }
 }
 
-fn read_members(
+/// Each of `names` the archive of artifact `id` holds, none over `limit` bytes.
+pub fn read_members(
     archive: &Path,
     id: &str,
     names: &[&str],
@@ -325,12 +342,16 @@ fn asked(query: &Query) -> Result<Value, Asked> {
         Query::NamedArtifacts {
             repository,
             name,
+            after,
             max_pages,
         } => {
             let request = NamedArtifactsRequest {
                 repo: repository.clone(),
                 name: name.clone(),
-                after: None,
+                after: after
+                    .map(|id| id.to_string().parse::<PositiveId>())
+                    .transpose()
+                    .map_err(Asked::Invalid)?,
                 if_changed_from: None,
                 max_pages: *max_pages,
             };

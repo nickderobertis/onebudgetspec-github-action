@@ -64,7 +64,8 @@ pub struct ReportArgs {
     /// Name of the artifact holding the results.
     #[arg(long, default_value = "budget-results")]
     pub artifact_name: String,
-    /// Name of the artifact a base push saves its checkpoint, budget-history.json, in when one is due.
+    /// Name of the artifact earlier releases saved their checkpoints, budget-history.json, in, which is
+    /// read and never written.
     #[arg(long, default_value = "budget-history")]
     pub history_artifact_name: String,
     /// Run no budget command and fail on no budget: every row is what other jobs of this run
@@ -120,9 +121,10 @@ pub struct ReportArgs {
     /// Directory receiving every result file.
     #[arg(long)]
     pub out: PathBuf,
-    /// A directory outside --out receiving a base push's checkpoint, budget-history.json, for its
-    /// own artifact, when one is due; with --saved-history it always is. Without one, no
-    /// checkpoint is saved.
+    /// A directory outside --out receiving a base push's rolling entry, for the
+    /// budget-history-rolling artifact: its budget-run.json, history-update.json and, when a
+    /// checkpoint is due, budget-history.json. With --saved-history it receives that checkpoint
+    /// alone, on every push. Without one, neither is saved.
     #[arg(long)]
     pub history_out: Option<PathBuf>,
     /// The change request to deliver to, in pull-request mode.
