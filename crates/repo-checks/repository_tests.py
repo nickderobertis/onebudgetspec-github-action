@@ -114,6 +114,16 @@ class Repository(unittest.TestCase):
         self.assertEqual(used - {'GITHUB_TOKEN'}, set(expected))
         self.assertEqual((ROOT / 'README.md').read_text(), (ROOT / target['manifest']).parent.joinpath('README.md').read_text())
 
+    def test_the_readme_says_which_install_failures_are_ridden_out(self):
+        for readme in ('README.md', 'crates/onebudgetspec-github-action/README.md'):
+            section = (ROOT / readme).read_text().split('\n### What fails the job\n')[1].split('\n### ')[0]
+            ridden_out, at_once = ' '.join(section.split()).split('A brief package index outage is ridden out: ')[1].split('. ', 1)
+            for passing in ('HTTP 408, 429 or 5xx', 'timeout', 'dropped or refused connection', 'failed name lookup', 'cut short'):
+                self.assertIn(passing, ridden_out)
+            for lasting in ('other HTTP error', '`Retry-After` longer', 'version the index does not list', 'no digest', 'wrong one',
+                            'cannot be unpacked', 'end the install at once'):
+                self.assertIn(lasting, at_once)
+
     def test_dependency_pins_agree(self):
         pins = dict(line.split('=', 1) for line in (ROOT / 'action/dependencies.env').read_text().splitlines() if line and not line.startswith('#'))
         self.assertEqual(json.loads((ROOT / 'package.json').read_text())['devDependencies']['@onebudgetspec/cli'], pins['CORE_CLI_VERSION'])

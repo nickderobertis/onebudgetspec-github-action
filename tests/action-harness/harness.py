@@ -257,6 +257,16 @@ class Host:
         self.comment_author = {'__typename': 'User', 'login': 'viewer'}
         self.head = None
         self.refuse = []
+        # Failures of the package index, each `{'path', 'times'}` and one of: `status`, with an optional
+        # `retry_after`; or `connection`: `drop` answers nothing, `cut` half the body, and `hang` half
+        # the body and then nothing more, the connection left open.
+        self.package_failures = []
+        # Set while an answer hangs; the client that gives up on it clears it.
+        self.hanging = threading.Event()
+        self.closing = threading.Event()
+        # What the index page says, and where it says the wheel is, unless a journey names another.
+        self.index_page = None
+        self.wheel_origin = ''
         self.write_status = None
         self.read_status = None
         self.upload_failures = 0
@@ -286,6 +296,7 @@ class Host:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):
+        self.closing.set()
         self.server.shutdown()
         self.server.server_close()
 
@@ -330,14 +341,9 @@ class Host:
         if path.startswith('/blob/'):
             self._transfer('blob-storage', handler)
             return self.blob(handler, path, body)
-        if path.startswith('/simple/onebudgetspec-cli/'):
+        if path.startswith(('/simple/onebudgetspec-cli/', '/files/')):
             self._transfer('package-index', handler)
-            digest = hashlib.sha256(self.wheel.read_bytes()).hexdigest()
-            page = f'<a href="/files/{self.wheel.name}#sha256={digest}">{self.wheel.name}</a>'
-            return self.reply(handler, 200, page.encode())
-        if path.startswith('/files/'):
-            self._transfer('package-index', handler)
-            return self.reply(handler, 200, self.wheel.read_bytes())
+            return self.package_index(handler, path)
         release = re.fullmatch(r'/releases/v[^/]+/(.+)', path)
         if release:
             self._transfer('release-host', handler)
@@ -363,6 +369,40 @@ class Host:
         if handler.command in ('POST', 'PATCH'):
             return self.write_comment(handler, path, json.loads(body))
         return self.read(handler, path)
+
+    def listing(self, digest=None):
+        """The index page listing the wheel, under its own digest unless another is named."""
+        digest = digest or hashlib.sha256(self.wheel.read_bytes()).hexdigest()
+        return f'<a href="{self.wheel_origin}/files/{self.wheel.name}#sha256={digest}">{self.wheel.name}</a>'
+
+    def package_index(self, handler, path):
+        """The index page or the wheel, or the failure a journey asked for."""
+        body = self.wheel.read_bytes() if path.startswith('/files/') else (self.index_page or self.listing()).encode()
+        with self.lock:
+            failure = next((rule for rule in self.package_failures if re.search(rule['path'], path) and rule['times'] > 0), None)
+            if failure:
+                failure['times'] -= 1
+        if failure is None:
+            return self.reply(handler, 200, body)
+        if 'status' in failure:
+            headers = [('Retry-After', str(failure['retry_after']))] if 'retry_after' in failure else []
+            return self.reply(handler, failure['status'], b'refused', headers)
+        handler.close_connection = True
+        if failure['connection'] == 'drop':
+            return None
+        handler.send_response(200)
+        handler.send_header('Content-Length', str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body[:len(body) // 2])
+        if failure['connection'] == 'hang':
+            self.hanging.set()
+            self.closing.wait()
+        return None
+
+    def package_requests(self, pattern):
+        """How many requests the package index received for a path."""
+        with self.lock:
+            return sum(1 for service, _, path in self.transfers if service == 'package-index' and re.search(pattern, path))
 
     def graphql(self, handler, payload):
         if self.read_status:

@@ -3,20 +3,36 @@
 
 Usage: install_core.py VERSION DIRECTORY. A wheel is a zip, and this one holds one executable,
 so a cold job needs neither pip nor a virtual environment. PIP_INDEX_URL names another index,
-as it does for pip. Quiet on success; a failure names what went wrong and exits 1.
+as it does for pip. A request that met a passing failure is repeated, each time saying so in one
+line on stdout. Otherwise quiet on success; a failure names what went wrong on stderr and exits 1.
 """
+import email.utils
 import hashlib
 import html.parser
+import http.client
 import io
 import os
 from pathlib import Path
 import platform
+import socket
+import ssl
 import sys
+import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
 
 PROJECT = 'onebudgetspec-cli'
+ATTEMPT_SECONDS = 30
+# The wait before each further attempt at one request, unless the index asks for a longer one.
+WAITS = (2, 8)
+# What the waits of one request may add up to, whatever `Retry-After` says.
+WAITING_SECONDS = 30
+# `socket.timeout` is its own class before Python 3.10, and TLS reports a dropped connection as its own errors.
+PASSING_ERRORS = (ConnectionError, TimeoutError, socket.timeout, socket.gaierror, http.client.IncompleteRead,
+                  ssl.SSLEOFError, ssl.SSLZeroReturnError)
 
 
 class Links(html.parser.HTMLParser):
@@ -45,11 +61,72 @@ def platform_tag():
     return tag
 
 
+def attempt(url):
+    """One request's answer, given up after ATTEMPT_SECONDS in all.
+
+    A socket's own timeout starts again with every byte and does not cover the name lookup, so the
+    request runs in a thread that is left behind when its time is up.
+    """
+    outcome = {}
+
+    def request():
+        try:
+            asked = urllib.request.Request(url, headers={'User-Agent': 'onebudgetspec-github-action'})
+            with urllib.request.urlopen(asked, timeout=ATTEMPT_SECONDS) as response:
+                outcome['answer'] = response.read()
+        except urllib.error.HTTPError as error:
+            error.close()
+            outcome['error'] = error
+        except Exception as error:  # Raised again below, in the caller's thread.
+            outcome['error'] = error
+
+    worker = threading.Thread(target=request, daemon=True)
+    worker.start()
+    worker.join(ATTEMPT_SECONDS)
+    if 'error' in outcome:
+        raise outcome['error']
+    if 'answer' not in outcome:
+        raise TimeoutError(f'no complete answer in {ATTEMPT_SECONDS} seconds')
+    return outcome['answer']
+
+
+def passes_by_itself(error):
+    """Whether the same request may well succeed a moment later."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 429) or 500 <= error.code < 600
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    return isinstance(error, PASSING_ERRORS)
+
+
+def retry_after(error):
+    """The seconds an HTTP refusal's `Retry-After` asks for, as a count or a date; 0 without a valid one."""
+    value = (error.headers.get('Retry-After') or '').strip() if isinstance(error, urllib.error.HTTPError) else ''
+    if value.isascii() and value.isdigit():
+        return float(value)
+    try:
+        return max(0.0, email.utils.parsedate_to_datetime(value).timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
 def fetch(url):
-    """Read one URL, naming it on failure."""
-    request = urllib.request.Request(url, headers={'User-Agent': 'onebudgetspec-github-action'})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read()
+    """Read one URL, repeating a request whose failure passes by itself and naming the URL when it lasts."""
+    left = WAITING_SECONDS
+    for wait in (*WAITS, None):
+        try:
+            return attempt(url)
+        except (OSError, http.client.IncompleteRead) as error:
+            if not passes_by_itself(error):
+                raise
+            asked = retry_after(error)
+            if wait is None or asked > left:
+                raise OSError(f'{url}: {error}') from error
+            wait = min(max(wait, asked), left)
+            print(f'install_core: {url}: {error}; asking again in {wait:.0f} seconds', flush=True)
+        time.sleep(wait)
+        left -= wait
+    raise AssertionError('unreachable: the last attempt returns or raises')
 
 
 def wheel_url(index, version):
