@@ -133,6 +133,11 @@ A missing baseline, a failed comment, an install failure, a refused credential a
 in the report and change nothing. A budget command refused by a GitHub rate limit or credential is an unavailable row,
 not an error.
 
+A brief package index outage is ridden out: the install of the core tool repeats a request that met HTTP 408, 429 or
+5xx, a timeout, a dropped or refused connection, a failed name lookup or an answer cut short, at most twice more and
+waiting at most 30 seconds in all. Any other HTTP error, a `Retry-After` longer than that wait, a version the index
+does not list, and a wheel with no digest, with the wrong one or that cannot be unpacked still end the install at once.
+
 ### Forks and privileged events
 
 A fork's `pull_request` run is read-only: no comment, and no GitHub credential reaches a budget command. The report goes

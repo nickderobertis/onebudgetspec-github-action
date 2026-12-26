@@ -41,6 +41,7 @@ rm -f "$archive" SHA256SUMS
 
 # shellcheck source=action/dependencies.env
 . "$action_path/action/dependencies.env"
-reason="$(python3 "$action_path/action/install_core.py" "$CORE_CLI_VERSION" tools 2>&1)" \
+# Its stdout, a line for each repeated request, goes to the job's log; its stderr is the reason.
+{ reason="$(python3 "$action_path/action/install_core.py" "$CORE_CLI_VERSION" tools 2>&1 >&3)"; } 3>&1 \
   || fail "cannot install core $CORE_CLI_VERSION: $reason"
 python3 -c "import time, sys; print(time.time() - float(sys.argv[1]))" "$started_at" > "$state/install-seconds"
