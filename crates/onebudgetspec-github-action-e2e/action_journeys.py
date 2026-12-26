@@ -798,7 +798,8 @@ class Installer(unittest.TestCase):
         self.installed = self.scratch / 'tools/onebudgetspec'
 
     def install(self, index=None, unresolved=0, on_wait=lambda: None):
-        """Run the installer once, noting its waits, each attempt's limit and each address it looks up.
+        """Run the installer once, noting its waits, each attempt's limit, each address it looks up and
+        each line it says of a repeated request.
         The first `unresolved` lookups of UNRESOLVED fail; later ones find this machine."""
         self.waits, self.limits, self.lookups = [], [], []
         self.now = 1_800_000_000.0
@@ -843,7 +844,8 @@ class Installer(unittest.TestCase):
                 code = stopped.code
         self.assertEqual(set(self.limits), {30}, 'every attempt is given up after 30 seconds')
         self.assertLessEqual(sum(self.waits), 30, 'the waits of the one request that failed')
-        self.assertEqual(len(output.getvalue().splitlines()), len(self.waits), 'one line for each repeated request')
+        self.repeated = output.getvalue().splitlines()
+        self.assertEqual(len(self.repeated), len(self.waits), 'one line for each repeated request')
         return code, errors.getvalue()
 
     def assert_installed(self, answer):
@@ -882,26 +884,31 @@ class Installer(unittest.TestCase):
             for kind, said in (('refused', 'Connection refused'), ('unresolved', 'Name or service not known')):
                 for recovers in (True, False):
                     with self.subTest(path=path, kind=kind, recovers=recovers):
-                        # Bound and not yet listening: a connection to it is refused until it is activated.
-                        late = http.server.ThreadingHTTPServer(
-                            ('127.0.0.1', 0), self.host.server.RequestHandlerClass, bind_and_activate=False)
-                        self.addCleanup(late.server_close)
-                        late.server_bind()
+                        # Nothing is bound here until `listen`: a Mac refuses a connection to a free port,
+                        # and leaves one to a port that is bound but not listening unanswered.
+                        with socket.socket() as free:
+                            free.bind(('127.0.0.1', 0))
+                            port = free.getsockname()[1]
 
-                        def listen(server=late):
-                            server.server_activate()
-                            threading.Thread(target=server.serve_forever, daemon=True).start()
-                            self.addCleanup(server.shutdown)
+                        def listen(port=port):
+                            late = http.server.ThreadingHTTPServer(('127.0.0.1', port), self.host.server.RequestHandlerClass)
+                            self.addCleanup(late.server_close)
+                            self.addCleanup(late.shutdown)
+                            threading.Thread(target=late.serve_forever, daemon=True).start()
 
                         name = '127.0.0.1' if kind == 'refused' else UNRESOLVED
-                        origin = f'http://{name}:{late.server_port}'
+                        origin = f'http://{name}:{port}'
                         if kind == 'unresolved':
                             listen()
                         self.host.wheel_origin = origin if path == '/files/' else self.host.url
                         answer = self.install(index=origin if path == '/simple/' else None,
                                               unresolved=1 if recovers else 9,
                                               on_wait=listen if kind == 'refused' and recovers else lambda: None)
-                        self.assertEqual(self.lookups.count((name, late.server_port)), 2 if recovers else 3)
+                        self.assertEqual(self.lookups.count((name, port)), 2 if recovers else 3)
+                        self.assertEqual(len(self.repeated), 1 if recovers else 2)
+                        for line in self.repeated:
+                            self.assertIn(f'{origin}{path}', line)
+                            self.assertIn(said, line, 'what the attempt before this one met')
                         if recovers:
                             self.assert_installed(answer)
                         else:
