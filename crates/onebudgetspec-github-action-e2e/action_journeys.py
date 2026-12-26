@@ -963,7 +963,6 @@ class Installer(unittest.TestCase):
                         self.assert_failed(answer, f'{self.address(path)}: HTTP Error 429: ')
 
 
-
 CHECK_STEP = 'Check and compare'
 FINISH_STEP = "Stop the timer, judge this job's own telemetry and post the report"
 CONCLUDE_STEP = 'Conclude with the ordinary budget verdict'
