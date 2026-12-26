@@ -1,12 +1,23 @@
 """The action's real entry point, end to end: action.yml's steps, the installed driver, plugin,
 core and onevcs. Only the GitHub service, release host and package index are doubled."""
+import contextlib
+import email.utils
+import http.server
+import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
+import socket
+import socketserver
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
+import warnings
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests/action-harness'))
 import jsonschema
@@ -723,6 +734,233 @@ class Diagnostics(Journey):
         self.assertEqual(job.exit_code, 0)
         self.assertIn('cannot download', job.summary)
 
+    def test_a_brief_package_index_outage_changes_no_verdict(self):
+        self.repository.write('budgets.yaml', budgets_yaml([('over-budget', reported(500), {}), ('within', reported(1), {})]))
+        sha = self.repository.commit('catalog')
+
+        def verdicts(job):
+            return job.exit_code, {name: (row['verdict'], row['current']) for name, row in job.rows().items()}
+
+        healthy = verdicts(self.base(sha))
+        self.assertEqual(healthy[0], 1, 'the overrun is judged')
+        for attempt, failure in enumerate(({'status': 503}, {'connection': 'drop'}), start=2):
+            with self.subTest(failure):
+                self.host.package_failures = [{'path': path, 'times': 1, **failure} for path in PACKAGE_PATHS]
+                self.host.clear_requests()
+                job = self.base(sha, attempt=attempt)
+                self.assertEqual(verdicts(job), healthy, job.stdout)
+                self.assertEqual([self.host.package_requests(path) for path in PACKAGE_PATHS], [2, 2])
+                self.assertEqual(job.logs[INSTALL_STEP].count('asking again in'), 2, job.logs[INSTALL_STEP])
+                self.assertNotIn('::warning', job.logs[INSTALL_STEP])
+
+    def test_a_lasting_package_index_outage_is_reported_with_its_address_and_last_error(self):
+        self.repository.write('budgets.yaml', budgets_yaml([('over-budget', reported(500), {})]))
+        self.host.package_failures = [{'path': '^/simple/', 'times': 2, 'status': 503}, {'path': '^/simple/', 'times': 9, 'status': 502}]
+        job = self.base(self.repository.commit('catalog'))
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        self.assertEqual(self.host.package_requests('/simple/'), 3)
+        reason = (f'cannot install core {CORE}: install_core: {self.host.url}/simple/onebudgetspec-cli/: '
+                  'HTTP Error 502: Bad Gateway')
+        *repeated, warning = job.logs[INSTALL_STEP].splitlines()
+        self.assertEqual(len(repeated), 2, job.logs[INSTALL_STEP])
+        self.assertEqual(warning, f'::warning::budget report tools not installed: {reason}')
+        self.assertIn(reason, job.summary)
+        self.assertEqual(self.executed(), [])
+
+
+INSTALL_STEP = 'Install the report tools'
+CORE = harness.dependencies()['CORE_CLI_VERSION']
+# The two requests of an install: the index page, then the wheel.
+PACKAGE_PATHS = ('/simple/', '/files/')
+UNRESOLVED = 'index.invalid'
+# Each failure an answered connection can meet that passes by itself, and what its report says.
+SERVED_FAILURES = [({'status': status}, f'HTTP Error {status}: ') for status in (408, 429, 500, 502, 503, 504)] + [
+    ({'connection': 'drop'}, 'Remote end closed connection without response'),
+    ({'connection': 'cut'}, 'IncompleteRead'),
+    ({'connection': 'hang'}, 'no complete answer in 30 seconds')]
+
+
+class Installer(unittest.TestCase):
+    """`action/install_core.py` itself, run as its own command line in this process against the doubled
+    index, so the clock it waits by is this test's: a wait takes no time and an answer that hangs uses
+    up its whole limit at once. Requests, sockets and files are real; only the clock and the name
+    lookup, which no test can make fail on demand, are stood in for."""
+
+    def setUp(self):
+        self.host = Host()
+        self.addCleanup(self.host.close)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.scratch = Path(directory.name)
+        # The wheel's real name and layout around a few bytes, so that fifty installs stay quick.
+        self.host.wheel = self.scratch / self.host.wheel.name
+        self.host.wheel.write_bytes(zipped({f'onebudgetspec_cli-{CORE}.data/scripts/onebudgetspec': 'the core tool'}))
+        self.installed = self.scratch / 'tools/onebudgetspec'
+
+    def install(self, index=None, unresolved=0, on_wait=lambda: None):
+        """Run the installer once, noting its waits, each attempt's limit and each address it looks up.
+        The first `unresolved` lookups of UNRESOLVED fail; later ones find this machine."""
+        self.waits, self.limits, self.lookups = [], [], []
+        self.now = 1_800_000_000.0
+        self.host.clear_requests()
+        self.installed.unlink(missing_ok=True)
+        real_join, real_lookup = threading.Thread.join, socket.getaddrinfo
+
+        def sleep(seconds):
+            self.waits.append(seconds)
+            self.now += seconds
+            on_wait()
+
+        def join(thread, timeout=None):
+            self.limits.append(timeout)
+            while thread.is_alive() and not self.host.hanging.is_set():
+                real_join(thread, 0.01)
+            if self.host.hanging.is_set():
+                self.host.hanging.clear()
+                self.now += timeout
+
+        def lookup(name, port, *rest, **options):
+            self.lookups.append((name, port))
+            if name == UNRESOLVED:
+                if len([True for looked_up, _ in self.lookups if looked_up == name]) <= unresolved:
+                    raise socket.gaierror(socket.EAI_NONAME, 'Name or service not known')
+                name = '127.0.0.1'
+            return real_lookup(name, port, *rest, **options)
+
+        script = harness.ROOT / 'action/install_core.py'
+        environment = {'PATH': os.environ['PATH'], 'PIP_INDEX_URL': (index or self.host.url) + '/simple'}
+        output, errors, code = io.StringIO(), io.StringIO(), 0
+        with (mock.patch.object(time, 'sleep', sleep), mock.patch.object(time, 'time', lambda: self.now),
+              mock.patch.object(threading.Thread, 'join', join), mock.patch.object(socket, 'getaddrinfo', lookup),
+              mock.patch.object(sys, 'argv', [str(script), CORE, str(self.installed.parent)]),
+              mock.patch.dict(os.environ, environment, clear=True),
+              contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), warnings.catch_warnings()):
+            # As an ordinary run of python3 has it; unittest turns these on, and they would reach `errors`.
+            warnings.simplefilter('ignore', ResourceWarning)
+            try:
+                runpy.run_path(str(script), run_name='__main__')
+            except SystemExit as stopped:
+                code = stopped.code
+        self.assertEqual(set(self.limits), {30}, 'every attempt is given up after 30 seconds')
+        self.assertLessEqual(sum(self.waits), 30, 'the waits of the one request that failed')
+        self.assertEqual(len(output.getvalue().splitlines()), len(self.waits), 'one line for each repeated request')
+        return code, errors.getvalue()
+
+    def assert_installed(self, answer):
+        self.assertEqual(answer, (0, ''))
+        self.assertEqual(self.installed.read_text(), 'the core tool')
+
+    def assert_failed(self, answer, *said):
+        code, errors = answer
+        self.assertEqual(code, 1)
+        self.assertEqual(len(errors.splitlines()), 1, errors)
+        self.assertTrue(errors.startswith('install_core: '), errors)
+        for text in said:
+            self.assertIn(text, errors)
+        self.assertFalse(self.installed.exists())
+
+    def address(self, path):
+        """The whole address of the index page or of the wheel."""
+        return self.host.url + (f'{path}onebudgetspec-cli/' if path == '/simple/' else path + self.host.wheel.name)
+
+    def test_a_failure_that_passes_is_repeated_until_answered_or_three_times(self):
+        for path in PACKAGE_PATHS:
+            for failure, said in SERVED_FAILURES:
+                for times in (1, 2, 9):
+                    with self.subTest(path=path, failure=failure, times=times):
+                        self.host.package_failures = [{'path': path, 'times': times, **failure}]
+                        answer = self.install()
+                        self.assertEqual(self.host.package_requests(path), min(times + 1, 3))
+                        self.assertEqual(self.waits, sorted(set(self.waits)), 'each wait is longer than the last')
+                        if times < 3:
+                            self.assert_installed(answer)
+                        else:
+                            self.assert_failed(answer, f'{self.address(path)}: ', said)
+
+    def test_an_address_that_cannot_be_reached_is_tried_three_times(self):
+        for path in PACKAGE_PATHS:
+            for kind, said in (('refused', 'Connection refused'), ('unresolved', 'Name or service not known')):
+                for recovers in (True, False):
+                    with self.subTest(path=path, kind=kind, recovers=recovers):
+                        # Bound and not yet listening: a connection to it is refused until it is activated.
+                        late = http.server.ThreadingHTTPServer(
+                            ('127.0.0.1', 0), self.host.server.RequestHandlerClass, bind_and_activate=False)
+                        self.addCleanup(late.server_close)
+                        late.server_bind()
+
+                        def listen(server=late):
+                            server.server_activate()
+                            threading.Thread(target=server.serve_forever, daemon=True).start()
+                            self.addCleanup(server.shutdown)
+
+                        name = '127.0.0.1' if kind == 'refused' else UNRESOLVED
+                        origin = f'http://{name}:{late.server_port}'
+                        if kind == 'unresolved':
+                            listen()
+                        self.host.wheel_origin = origin if path == '/files/' else self.host.url
+                        answer = self.install(index=origin if path == '/simple/' else None,
+                                              unresolved=1 if recovers else 9,
+                                              on_wait=listen if kind == 'refused' and recovers else lambda: None)
+                        self.assertEqual(self.lookups.count((name, late.server_port)), 2 if recovers else 3)
+                        if recovers:
+                            self.assert_installed(answer)
+                        else:
+                            self.assert_failed(answer, f'{origin}{path}', said)
+
+    def test_a_dropped_tls_connection_is_repeated_and_a_refused_handshake_is_not(self):
+        class HangsUp(socketserver.BaseRequestHandler):
+            def handle(self):
+                self.request.recv(65536)
+
+        dropping = socketserver.ThreadingTCPServer(('127.0.0.1', 0), HangsUp)
+        self.addCleanup(dropping.server_close)
+        self.addCleanup(dropping.shutdown)
+        threading.Thread(target=dropping.serve_forever, daemon=True).start()
+        for server, attempts in ((dropping, 3), (self.host.server, 1)):
+            with self.subTest(attempts=attempts):
+                self.assert_failed(self.install(index=f'https://127.0.0.1:{server.server_address[1]}'))
+                self.assertEqual(self.lookups, [('127.0.0.1', server.server_address[1])] * attempts)
+
+    def test_every_other_failure_is_met_once_with_its_own_cause(self):
+        for path in PACKAGE_PATHS:
+            for status, reason in ((400, 'Bad Request'), (401, 'Unauthorized'), (403, 'Forbidden'), (404, 'Not Found'), (410, 'Gone')):
+                with self.subTest(path=path, status=status):
+                    self.host.package_failures = [{'path': path, 'times': 9, 'status': status, 'retry_after': 1}]
+                    self.assert_failed(self.install(), f'install_core: HTTP Error {status}: {reason}\n')
+                    self.assertEqual((self.host.package_requests(path), self.waits), (1, []))
+        self.host.package_failures = []
+        good, name = self.host.wheel.read_bytes(), self.host.wheel.name
+        for page, wheel, wheels, said in (
+                ('<a href="/files/another.whl">another.whl</a>', good, 0, f'has no {name}; wait for that release or fix the pin'),
+                (f'<a href="/files/{name}">{name}</a>', good, 0, f'the index lists {name} without a sha256'),
+                (self.host.listing('0' * 64), good, 1, f'{self.address("/files/")} does not match its index sha256'),
+                (None, b'not a zip', 1, 'File is not a zip file'),
+                (None, zipped({'something-else': ''}), 1, 'There is no item named')):
+            with self.subTest(said):
+                self.host.index_page = page
+                self.host.wheel.write_bytes(wheel)
+                self.assert_failed(self.install(), said)
+                self.assertEqual([self.host.package_requests(asked) for asked in PACKAGE_PATHS], [1, wheels])
+                self.assertEqual(self.waits, [])
+
+    def test_retry_after_is_honoured_within_the_waiting_time(self):
+        date = email.utils.formatdate(1_800_000_000 + 20, usegmt=True)
+        late = email.utils.formatdate(1_800_000_000 + 3600, usegmt=True)
+        # What each refusal asks for, the waits that follow, and whether the install then completes.
+        for asked, waits, completes in (
+                ([20], [20], True), ([30], [30], True), ([date], [20], True), ([20, 10], [20, 10], True),
+                ([0], [2], True), (['soon'], [2], True), ([29, 0], [29, 1], True),
+                ([31], [], False), ([late], [], False), ([20, 11], [20], False), ([30, 0, 0], [30, 0], False)):
+            for path in PACKAGE_PATHS:
+                with self.subTest(path=path, asked=asked):
+                    self.host.package_failures = [{'path': path, 'times': 1, 'status': 429, 'retry_after': value} for value in asked]
+                    answer = self.install()
+                    self.assertEqual(self.waits, waits)
+                    self.assertEqual(self.host.package_requests(path), len(waits) + 1)
+                    if completes:
+                        self.assert_installed(answer)
+                    else:
+                        self.assert_failed(answer, f'{self.address(path)}: HTTP Error 429: ')
 
 
 CHECK_STEP = 'Check and compare'
