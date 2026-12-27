@@ -60,7 +60,7 @@ another's run. The full history lets onevcs prove each saved commit's ancestry f
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `token` | required | Reads run artifacts and posts the comment. |
-| `budget-files` | `**/budgets.yaml` | Globs, separated by commas or newlines. Directories named `fixture`, `fixtures`, `__fixtures__`, `testdata` or `conformance` are never production budgets. |
+| `budget-files` | `**/budgets.yaml` | Globs, separated by commas or newlines. Directories named `fixture`, `fixtures`, `__fixtures__`, `testdata` or `conformance` are never production budgets. A glob never matches a file inside another repository's checkout, such as a git submodule; to read one, name it by its exact path. |
 | `labels` | `ci-report` | Declare a budget measurable in this job. A runnable budget without one still runs; a labelled one that cannot run gets a diagnostic. The job's telemetry carries these labels. |
 | `artifact-name` | `budget-results` | The artifact holding each run's results. A base push's also holds `history-update.json`, the runs it filled in for missing base commits. |
 | `history-artifact-name` | `budget-history` | The artifact releases before 1.0 saved their [checkpoints](#base-history) in. It is read and never written: a base push saves its history in `budget-history-rolling`, a name neither artifact input may take. |

@@ -471,6 +471,86 @@ class Lifecycle(Journey):
         self.assert_no_checkpoint(job, UNMEASURED)
 
 
+class Submodules(Journey):
+    """Whose budgets files the report reads when other repositories are checked out inside this one."""
+
+    def setUp(self):
+        super().setUp()
+        self.shared = self.other_repository('shared-size', 'shared-time')
+
+    def other_repository(self, *budgets):
+        """Another repository, declaring `budgets` in the budgets file at its root."""
+        other = Repository()
+        self.addCleanup(other.close)
+        other.write('budgets.yaml', budgets_yaml([(budget, reported(1), {}) for budget in budgets]))
+        other.commit('its own budgets')
+        return other
+
+    def add_submodule(self, into, other, path):
+        into.git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', str(other.path), path)
+
+    def checked_out(self):
+        """This repository committed, and each submodule checked out at every depth."""
+        sha = self.repository.commit('submodules')
+        self.repository.git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init', '--recursive')
+        return sha
+
+    def report(self, sha, **inputs):
+        return self.base(sha, inputs={'token': 'real-token', **inputs})
+
+    def assert_reports_only(self, job, *budgets):
+        """The job ran, saved and showed `budgets` and no other."""
+        self.assertEqual(self.executed(), sorted(budgets), job.stdout)
+        self.assertEqual(sorted(job.rows()), sorted(budgets))
+        saved = self.run_of(job)
+        self.assertEqual(sorted(result['id'] for result in saved['results']['results']), sorted(budgets))
+        self.assertEqual(sorted(entry['id'] for entry in saved['catalog']), sorted(budgets))
+        self.assertEqual(saved['unavailable'], [])
+        for budget in budgets:
+            self.assertIn(budget, job.markdown())
+        for foreign in {'shared-size', 'shared-time', 'library-size'} - set(budgets):
+            self.assertNotIn(foreign, job.markdown())
+            self.assertNotIn(foreign, json.dumps(saved))
+
+    def test_one_submodule_at_two_places_leaves_the_repositorys_own_verdict(self):
+        library = self.other_repository('library-size')
+        self.add_submodule(library, self.shared, 'deps/shared')
+        library.commit('nest the shared repository')
+        self.repository.write('budgets.yaml', budgets_yaml([('own-within', reported(1), {}), ('own-over', reported(101), {})]))
+        self.add_submodule(self.repository, self.shared, 'deps/shared')
+        self.add_submodule(self.repository, library, 'deps/library')
+        sha = self.checked_out()
+        for copy in ('deps/shared', 'deps/library/deps/shared'):
+            self.assertTrue((self.repository.path / copy / '.git').is_file(), copy)
+            self.assertTrue((self.repository.path / copy / 'budgets.yaml').is_file(), copy)
+        job = self.report(sha)
+        self.assertEqual(job.exit_code, 1, job.stdout)
+        self.assert_reports_only(job, 'own-within', 'own-over')
+
+    def test_a_submodules_budgets_are_read_only_when_its_file_is_named_outright(self):
+        self.repository.write('budgets.yaml', budgets_yaml([('own-within', reported(1), {})]))
+        self.add_submodule(self.repository, self.shared, 'deps/shared')
+        sha = self.checked_out()
+        for inputs in ({}, {'budget-files': 'budgets.yaml,deps/shared/*.yaml'}):
+            with self.subTest(inputs=inputs):
+                job = self.report(sha, **inputs)
+                self.assertEqual(job.exit_code, 0, job.stdout)
+                self.assert_reports_only(job, 'own-within')
+        named = self.report(sha, **{'budget-files': '**/budgets.yaml,deps/shared/budgets.yaml'})
+        self.assertEqual(named.exit_code, 0, named.stdout)
+        self.assert_reports_only(named, 'own-within', 'shared-size', 'shared-time')
+
+    def test_without_submodules_nested_and_uncommitted_files_are_read_and_ignored_ones_are_not(self):
+        self.repository.write('.gitignore', 'generated/\n')
+        self.repository.write('packages/deep/budgets.yaml', budgets_yaml([('nested', reported(1), {})]))
+        sha = self.repository.commit('a nested budgets file')
+        self.repository.write('packages/new/budgets.yaml', budgets_yaml([('uncommitted', reported(1), {})]))
+        self.repository.write('generated/budgets.yaml', budgets_yaml([('ignored', reported(1), {})]))
+        job = self.report(sha)
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        self.assert_reports_only(job, 'nested', 'uncommitted')
+
+
 class Layout(Journey):
     """The comment as the core lays it out: what needs attention open, the rest and every reason folded."""
 
