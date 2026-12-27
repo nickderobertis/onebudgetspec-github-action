@@ -1218,9 +1218,9 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "onebudgetspec-core"
-version = "0.4.3"
+version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e0151a8797d0844123222cfa69f5dcfc719e34420afdcc807e950997a7e17cb"
+checksum = "6700dbb8139138acd967b530df93b403fe9b1d46beb0cb2f8dfd57607871f700"
 dependencies = [
  "chrono",
  "ignore",

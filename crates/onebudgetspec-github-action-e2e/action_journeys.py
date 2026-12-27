@@ -2172,14 +2172,13 @@ class History(Journey):
         self.host.artifacts[str(first.run_id)] = []
         self.host.attach(first.run_id, 'budget-results', zipped({'rolling-history.json': json.dumps(document)}))
         self.refused_to(first.sha, 'names other/repo')
-        # The next base push is compared with nothing either, and saves its results alone.
-        broken = self.base()
-        self.assertEqual(broken.exit_code, 0, broken.stdout)
-        self.assertIn('baseline unavailable', broken.markdown())
+        # The next base push is compared with nothing either, says so, and starts the history again.
+        broken = self.restarted()
+        self.assertIn(f'1 history runs refused: entry {self.host.artifacts[str(first.run_id)][0]["id"]} of owner/repo '
+                      'holds no budget-run.json', broken.markdown())
         self.assertEqual(broken.saved('comparison-input.json')['baseline'], [])
-        self.assert_no_checkpoint(broken, 'the base history was not read')
-        self.assertIsNone(self.host.artifact_files(broken.run_id, 'budget-history-rolling'))
-        # The one after it starts the history again from those.
+        self.assert_no_checkpoint(broken, 'one is due in')
+        self.assertNotIn('other/repo', json.dumps(broken.saved('comparison-input.json')))
         job = self.base()
         self.assertEqual(harness.held(self.history_after(job)), [broken.sha, job.sha])
         self.host.artifacts[str(broken.run_id)] = []
