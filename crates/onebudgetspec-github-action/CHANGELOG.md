@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2](https://github.com/nickderobertis/onebudgetspec-github-action/compare/v1.0.1...v1.0.2) - 2026-12-27
+
+### Fixed
+
+- *(history)* save the base history of a repository with more than 300 saved results ([#61](https://github.com/nickderobertis/onebudgetspec-github-action/pull/61))
+
 ## [1.0.1](https://github.com/nickderobertis/onebudgetspec-github-action/compare/v1.0.0...v1.0.1) - 2026-12-26
 
 ### Fixed
