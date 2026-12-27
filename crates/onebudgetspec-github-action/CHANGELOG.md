@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3](https://github.com/nickderobertis/onebudgetspec-github-action/compare/v1.0.2...v1.0.3) - 2026-12-27
+
+### Fixed
+
+- *(catalog)* leave out the budgets of repositories checked out inside this one ([#63](https://github.com/nickderobertis/onebudgetspec-github-action/pull/63))
+
 ## [1.0.2](https://github.com/nickderobertis/onebudgetspec-github-action/compare/v1.0.1...v1.0.2) - 2026-12-27
 
 ### Fixed
