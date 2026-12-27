@@ -95,9 +95,10 @@ class History(Journey):
         archive, plugin = map(int, re.search(r'archive=(\d+) \(history QueryCost (\d+)', detail).groups())
         return archive - plugin - 1
 
-    def rolling_only(self, commits, per_file):
+    def rolling_only(self, commits, per_file, results=False):
         """A repository a release before the compact history measured: `commits` base commits, each
-        held by the rolling file of one base run every `per_file` commits, and no compact file."""
+        held by the rolling file of one base run every `per_file` commits, and no compact file. With
+        `results` that run's own `budget-run.json` is beside its file, as release 0.3.0 left them."""
         self.figures(steady=10)
         heads = [self.repository.commit(f'old {index}') for index in range(commits)]
         catalog = yaml.safe_load(budgets_yaml([('steady', value_of('steady'), {'threshold': 100})]))['budgets']
@@ -116,11 +117,12 @@ class History(Journey):
             run_['results'] = json.loads(run_['results'])
         # Oldest first, as pushes upload them: the host numbers artifacts in that order.
         for at in range((commits - 1) % per_file, commits, per_file):
-            window = runs[max(0, at - per_file + 1):at + 1]
+            window = runs[max(0, at - (20 if results else per_file) + 1):at + 1]
             rolling = {'schema_version': 1, 'repository': harness.REPOSITORY, 'base_ref': 'main', 'runs': window}
             run_id = 200 + at
             self.host.add_run(run_id, heads[at], minute=at % 600)
-            self.host.attach(run_id, 'budget-results', zipped({'rolling-history.json': json.dumps(rolling)}))
+            own = {'budget-run.json': json.dumps(runs[at])} if results else {}
+            self.host.attach(run_id, 'budget-results', zipped({**own, 'rolling-history.json': json.dumps(rolling)}))
         return heads
 
 
@@ -128,6 +130,26 @@ def every(commits, fold_limit=None):
     """The environment setting how often a checkpoint is saved, and how many pushes a read folds."""
     settings = {'ONEBUDGETSPEC_CHECKPOINTS__EVERY': str(commits)}
     return settings if fold_limit is None else {**settings, 'ONEBUDGETSPEC_CHECKPOINTS__FOLD_LIMIT': str(fold_limit)}
+
+
+def one_result_a_page(listed):
+    """Each of the results on a page of its own, so that a few stand for the hundreds that fill as many."""
+    if not listed or listed[0]['name'] != fixture.RESULTS:
+        return [listed]
+    return [[item] for item in listed]
+
+
+def merge(host, sha, head):
+    """Base commit `sha` as the merge of a pull request at `head` whose run left no results, which its
+    push looks for before it reads the history."""
+    host.merge_pull_request(sha, head, number=99)
+    host.add_run(9000, head, event='pull_request', branch='feature')
+
+
+def results_pages(host):
+    """The page number of each listing of the results a job asked for, in order."""
+    return [int((re.search(r'[?&]page=(\d+)', path) or [0, 1])[1]) for _, path in host.requests
+            if f'/artifacts?name={fixture.RESULTS}&' in path]
 
 
 class Played:
@@ -353,7 +375,8 @@ class Checkpoints(unittest.TestCase):
         self.assert_rolled(run(9), 9)
         self.assert_reads(host, branch, 9)
 
-    def test_a_compact_file_v0_5_0_saved_is_the_checkpoint_this_release_continues_from(self):
+    def after_v0_5_0(self):
+        """The fixture's repository, and a host holding only what v0.5.0 saved at `CONTINUED`."""
         run, host, branch = self.at(1)
         host.restore(([], {}, {}, 1000, {}))
         saved = {name: (V050 / name).read_bytes() for name in (fixture.PACK, fixture.RUN, 'rolling-history.json')}
@@ -361,6 +384,10 @@ class Checkpoints(unittest.TestCase):
         host.add_run(run_id, self.sha(fixture.CONTINUED), minute=run_id)
         host.attach(run_id, fixture.HISTORY, zipped({fixture.PACK: saved.pop(fixture.PACK)}))
         host.attach(run_id, fixture.RESULTS, zipped(saved))
+        return run, host, branch
+
+    def test_a_compact_file_v0_5_0_saved_is_the_checkpoint_this_release_continues_from(self):
+        run, host, branch = self.after_v0_5_0()
         first = run(13)
         # No rolling entry follows that checkpoint, so the push reads the history whole once and saves its own.
         self.assertIn('checkpoint saved in budget-history.json: no rolling entry to continue from, so the history was '
@@ -371,6 +398,86 @@ class Checkpoints(unittest.TestCase):
         folded, answer = harness.base_history(host, branch.repository, self.sha(13))
         self.assertEqual(answer['checkpoint']['head_sha'], self.sha(13))
         self.assertEqual(fixture.timeless(json.loads(folded)), fixture.timeless(self.each.left[13].pack))
+
+    def test_results_past_the_merged_pull_requests_look_up_are_in_the_first_checkpoint(self):
+        run, host, branch = self.at(11, rolling=False)
+        host.artifact_pages = one_result_a_page
+        merge(host, self.sha(12), branch.heads['on-the-eleventh'])
+        host.clear_requests()
+        first = run(12, PAGED)
+        # The look-up's pages, then the history's own listing, to its end and once.
+        listed = len(host.named_artifacts(f'?name={fixture.RESULTS}')) - 1  # Without this push's own.
+        self.assertGreater(listed, 3)
+        self.assertEqual(results_pages(host), [1, 2, 3, *range(1, listed + 1)])
+        self.assert_exact(first, 12)
+        self.assertEqual({row['id']: row['baseline_n'] for row in first.report['rows']}['steady'], 11)
+        second = run(13, PAGED)
+        self.assert_rolled(second, 13)
+        self.assertEqual(second.rolling['rolled']['checkpoint']['sha'], self.sha(12))
+        pull = run('on-the-last', PAGED)
+        self.assertEqual(fixture.judged(pull), self.reference['pulls']['on-the-last'])
+        self.assertLessEqual(set(harness.held(first.pack)), {held['head_sha'] for held in pull.input['baseline']})
+
+    def test_results_past_the_look_up_follow_an_earlier_releases_checkpoint(self):
+        run, host, branch = self.after_v0_5_0()
+        branch.extend(4)
+        saved = range(13, 17)
+        for commit in saved:
+            run(commit)
+        self.drop_rolling(host)
+        host.artifact_pages = one_result_a_page
+        self.assertGreater(len(saved), 3)
+        merge(host, branch.commits[16], branch.heads['on-the-last'])
+        pushed = run(17, PAGED)
+        self.assertIsNotNone(pushed.pack, pushed.log())
+        self.assertEqual(harness.held(pushed.pack), branch.commits)
+        self.assertEqual({row['id']: row['baseline_n'] for row in pushed.report['rows']}['steady'], 16)
+
+    def test_a_page_past_the_look_up_that_fails_leaves_the_checkpoint_to_the_next_push(self):
+        run, host, branch = self.at(11, rolling=False)
+        host.artifact_pages = one_result_a_page
+        refused = {'path': rf'/artifacts\?name={fixture.RESULTS}&.*\bpage=5\b', 'status': 502, 'times': 99}
+        host.refuse.append(refused)
+        merge(host, self.sha(12), branch.heads['on-the-eleventh'])
+        unread = run(12, PAGED)
+        self.assertLess(refused['times'], 99)
+        self.assert_saved_alone(unread, 12)
+        self.assertRegex(unread.log(), 'no checkpoint saved: the base history was not read.*could not list the '
+                                       'budget-results artifacts')
+        host.refuse.clear()
+        merge(host, self.sha(13), branch.heads['on-the-eleventh'])
+        self.assert_exact(run(13, PAGED), 13)
+
+    def test_an_ordinary_push_asks_no_more_of_the_host_however_many_results_there_are(self):
+        def asked(pages):
+            run, host, branch = self.at(11)
+            host.artifact_pages = pages
+            merge(host, self.sha(12), branch.heads['on-the-eleventh'])
+            host.clear_requests()
+            self.assert_rolled(run(12, PAGED), 12)
+            return results_pages(host), [request for request in host.requests
+                                         if f'/artifacts?name={fixture.RESULTS}&' not in request[1]]
+        # Every page of results listed is the look-up's: the previous push's entry reaches back within them.
+        with ThreadPoolExecutor(2) as runs:
+            (single, others), (several, others_of_several) = runs.map(asked, (None, one_result_a_page))
+        self.assertEqual((single, several), ([1], [1, 2, 3]))
+        self.assertEqual(others_of_several, others)
+
+    def test_a_listing_that_ends_at_the_readers_own_limit_is_asked_for_once(self):
+        run, host, branch = self.at(11)
+        recorded = self.artifact(host, 11)
+
+        def far_back(listed):
+            """The results the previous push recorded, past the pages any read follows."""
+            if not listed or listed[0]['name'] != fixture.RESULTS:
+                return [listed]
+            return [[item for item in listed if item['id'] > recorded], *[[]] * 50,
+                    [item for item in listed if item['id'] <= recorded]]
+        host.artifact_pages = far_back
+        merge(host, self.sha(12), branch.heads['on-the-eleventh'])
+        host.clear_requests()
+        self.assert_rolled(run(12, PAGED), 12)
+        self.assertEqual(results_pages(host), [1, 2, 3, *range(1, 51)])
 
     def test_an_older_entry_listed_before_a_later_page_hides_no_push(self):
         def oldest_first(listed):
@@ -737,6 +844,23 @@ class Compact(History):
         [row] = listed['rows']
         self.assertEqual(row['id'], 'steady')
         self.assertEqual(row['current'], 10.0)
+
+    def test_more_pushes_than_a_checkpoint_holds_are_carried_by_the_first_one_saved(self):
+        old = self.rolling_only(204, per_file=1, results=True)
+        self.host.artifact_pages = lambda listed: [listed[at:at + 50] for at in range(0, len(listed), 50)] or [[]]
+        sha = self.repository.commit('the first on this release')
+        merge(self.host, sha, old[-1])
+        job = self.base(sha, environment={'JOURNEY_COUNTS': str(self.counts), **PAGED})
+        self.assertEqual(job.exit_code, 0, job.stdout)
+        pack = self.checkpoint(job)
+        self.assertIsNotNone(pack, job.stdout)
+        self.assertEqual(harness.held(pack), [*old, sha][-200:])
+        # The five before them are one step of the budget, which counts how many measurements it holds.
+        [carried] = pack['carried']
+        self.assertEqual([step[6] for step in carried['steps']], [5])
+        self.assertEqual(self.pack(job), pack, 'the released plugin reads it back')
+        self.assertEqual(job.rows()['steady']['baseline_n'], 20)
+        self.assertIn('vs last 20 commits', job.summary)
 
     def test_an_older_file_that_does_not_read_is_said_and_the_ones_behind_it_are_still_taken_in(self):
         old = self.rolling_only(40, per_file=10)
