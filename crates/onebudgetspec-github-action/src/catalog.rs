@@ -53,8 +53,8 @@ pub fn carries_any(labels: &[String], selected: &[String]) -> bool {
 }
 
 /// The production budgets files `patterns` match, relative to the checkout: every
-/// `budgets.yaml` onebudgetspec's own discovery finds there, honouring `.gitignore`, and any
-/// other file a pattern names outright.
+/// `budgets.yaml` onebudgetspec's own discovery finds there, honouring `.gitignore`, outside any
+/// other repository's checkout, and any other file a pattern names outright.
 pub fn discover(patterns: &[String]) -> Result<Vec<String>, Failure> {
     let mut set = GlobSetBuilder::new();
     for pattern in patterns {
@@ -89,13 +89,23 @@ pub fn discover(patterns: &[String]) -> Result<Vec<String>, Failure> {
     let mut files: Vec<String> = found
         .into_iter()
         .map(|file| file.display)
-        .filter(|file| set.is_match(file))
+        .filter(|file| set.is_match(file) && !in_nested_checkout(file))
         .chain(named)
         .filter(|file| !file.split('/').any(|part| EXCLUDED_TREES.contains(&part)))
         .collect();
     files.sort();
     files.dedup();
     Ok(files)
+}
+
+/// Whether `file`, relative to this checkout, is inside another one, such as a submodule. Git
+/// marks a checkout's root with `.git`: a directory in a clone, a file in a submodule.
+fn in_nested_checkout(file: &str) -> bool {
+    Path::new(file)
+        .ancestors()
+        .skip(1)
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .any(|directory| directory.join(".git").exists())
 }
 
 /// The complete catalog of `files`, through ordinary `list`, with each budget's own additions.

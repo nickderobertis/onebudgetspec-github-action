@@ -10,7 +10,10 @@ inputs:
     description: Token reading run artifacts and posting the comment (actions read, pull-requests write).
     required: true
   budget-files:
-    description: Budgets files, as globs separated by commas or newlines. Fixture and conformance trees are never production budgets.
+    description: >-
+      Budgets files, as globs separated by commas or newlines. Fixture and conformance trees are
+      never production budgets. A glob never matches a file inside another repository's checkout,
+      such as a git submodule; to read one, name it by its exact path.
     required: false
     default: "**/budgets.yaml"
   labels:
