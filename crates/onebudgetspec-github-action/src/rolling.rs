@@ -22,7 +22,7 @@ use onevcs::host_query::RepositorySlug;
 use serde::{Deserialize, Serialize};
 
 use crate::host::{NamedArtifact, Reader, read_members};
-use crate::merged::PHASE;
+use crate::merged::{ARTIFACT_PAGES, PHASE};
 use crate::proxy::Wiring;
 use crate::state::{self, Failure, file};
 
@@ -61,6 +61,8 @@ struct Answered {
     newest: Option<NonZeroU32>,
     entries: Vec<ListedEntry>,
     complete: bool,
+    /// The most pages it was let read.
+    max_pages: u32,
 }
 
 /// How an entry could not be read.
@@ -73,12 +75,14 @@ enum Unread {
 }
 
 impl Answered {
-    /// This answer to `query`, when it holds one.
+    /// This answer to `query`, when it holds one: a listing cut short of the pages `query` may read
+    /// answers only what lies within it.
     fn answers(&self, query: &EntriesQuery) -> Option<Listing> {
         if self.artifact != query.artifact {
             return None;
         }
-        if self.after == query.after && self.newest == query.newest {
+        let read_in_full = self.complete || self.max_pages >= max_pages(query);
+        if self.after == query.after && self.newest == query.newest && read_in_full {
             return Some(listing(
                 self.entries.clone(),
                 self.complete,
@@ -100,6 +104,13 @@ impl Answered {
                 .then(|| listing(self.entries.clone(), true, Cost::default())),
         }
     }
+}
+
+/// The most pages answering `query` reads.
+fn max_pages(query: &EntriesQuery) -> u32 {
+    query.newest.map_or(ENTRY_PAGES, |newest| {
+        newest.get().div_ceil(PAGE_ENTRIES).min(ENTRY_PAGES)
+    })
 }
 
 fn listing(entries: Vec<ListedEntry>, complete: bool, cost: Cost) -> Listing {
@@ -195,9 +206,7 @@ impl Provider for Host {
         let mut listing = if let Some(listing) = known {
             listing
         } else {
-            let pages = query.newest.map_or(ENTRY_PAGES, |newest| {
-                newest.get().div_ceil(PAGE_ENTRIES).min(ENTRY_PAGES)
-            });
+            let max_pages = max_pages(query);
             let mut reader = self.reader();
             let refused = |reason: String| {
                 ProviderError::new(format!(
@@ -206,7 +215,7 @@ impl Provider for Host {
                 ))
             };
             let listed =
-                reader.named_artifacts(PHASE, &query.artifact, query.after.as_deref(), pages);
+                reader.named_artifacts(PHASE, &query.artifact, query.after.as_deref(), max_pages);
             let cost = self.spent(&reader);
             let listed = listed.map_err(refused)?;
             let entries = entries(&listed.artifacts).map_err(refused)?;
@@ -216,6 +225,7 @@ impl Provider for Host {
                 newest: query.newest,
                 entries: entries.clone(),
                 complete: listed.complete,
+                max_pages,
             });
             listing(entries, listed.complete, cost)
         };
@@ -358,8 +368,8 @@ impl Rolling {
         })
     }
 
-    /// Take the results listing this run already read, `complete` where it holds every entry, so
-    /// rolling forward asks for no part of it again.
+    /// Take the results listing the merged pull request's look-up read, `complete` where it holds
+    /// every entry, so rolling forward asks again only for what lies beyond it.
     pub fn listed(&self, results: &str, artifacts: &[NamedArtifact], complete: bool) {
         if let Ok(entries) = entries(artifacts) {
             self.host.answers().listings.push(Answered {
@@ -368,6 +378,7 @@ impl Rolling {
                 newest: None,
                 entries,
                 complete,
+                max_pages: ARTIFACT_PAGES,
             });
         }
     }

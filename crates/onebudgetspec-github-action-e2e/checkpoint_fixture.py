@@ -112,6 +112,11 @@ class Branch:
         self.repository.git('commit', '--quiet', '-m', message, environment={'GIT_AUTHOR_DATE': at, 'GIT_COMMITTER_DATE': at})
         return self.repository.git('rev-parse', 'HEAD')
 
+    def extend(self, pushed):
+        """`pushed` more base commits after the last, as pushes past the fixture's own make them."""
+        self.commits = [*self.commits, *(self.commit(f'base {number}', Line.figures(number))
+                                         for number in range(len(self.commits) + 1, len(self.commits) + 1 + pushed))]
+
     def clone(self):
         """This repository again, for jobs that run beside another's."""
         other = self.harness.Repository()
@@ -204,7 +209,9 @@ def run_step(harness, host, branch, step, environment=None, attempt=1):
     """One job of the fixture: base commit `step`'s push, or the pull request `step` names."""
     repository = branch.repository
     host.repository = repository
-    options = {'run_id': RUN_IDS[step], 'attempt': attempt, 'inputs': INPUTS, 'environment': environment}
+    # A commit `extend` made has a run id after every one of the fixture's.
+    run_id = RUN_IDS.get(step) or FIRST_RUN + len(STEPS) + step
+    options = {'run_id': run_id, 'attempt': attempt, 'inputs': INPUTS, 'environment': environment}
     if step == CANCELLED:
         sha = branch.commits[step - 1]
         host.add_run(RUN_IDS[step], sha, minute=RUN_IDS[step])

@@ -226,6 +226,10 @@ back to the newest entries the previous push recorded, and takes in whatever tha
 ended later, or whose rolling upload failed. Where the previous entry is missing or unreadable, the push builds its
 own from the newest checkpoint and the saved results instead.
 
+For that it lists the saved results, those of earlier releases included, to the first one or up to 5,000 artifacts, which
+is 50 pages. The next push continues from the entry it saved, so a long listing is read once. Where the listing fails, or
+stops before the newest checkpoint, the push saves its results alone and the next one reads it again.
+
 A base push saves a checkpoint when `checkpoints.every` base commits follow the newest one, or the branch's start; when it
 re-runs the push that saved the newest one, which its figures then replace; and when no rolling entry is left to continue
 from but there is earlier history, as on the first push after upgrading from a release before 1.0. Its own commit counts, and so does one whose
